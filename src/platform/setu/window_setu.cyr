@@ -131,8 +131,19 @@ fn win_present_begin(win): i64 { return setuwin_buf; }
 # win_* parity but setu has no partial-damage present yet, so the full buffer
 # ships each frame. Returns 0 or setu_client_present's negative code.
 fn win_present_commit(win, x, y, w, h): i64 {
-    return setu_client_present(setuwin_client, setuwin_buf, win_w, win_h);
+    var rc = setu_client_present(setuwin_client, setuwin_buf, win_w, win_h);
+    setuwin_owed = 0;
+    if (rc == 0 - 45) { setuwin_owed = 1; }              # no shared buffer could be made
+    if (rc == 0 - 46) { setuwin_owed = 1; }              # it could not be filled
+    return rc;
 }
+
+# 1 while the last frame is still owed to the compositor. setu answers -45 and -46 before it sends
+# anything, so presenting the same buffer again is a clean retry, and the refusal can pass: on Linux a
+# run of resizes gets -45 while 32 replaced buffers wait for a compositor that has not read that far.
+# ⚠ The engine presents only when a row changed. Without this, a quiet shell left the window at the
+# size before the refusal until its next output.
+fn win_present_owed(win): i64 { return setuwin_owed; }
 
 # ⭐ INPUT. The compositor forwards SETU_INPUT_KEY with the **HID usage code** (`bhumi_key_usage`),
 # not a codepoint and not an evdev keycode — so the seam has to translate before handing anything to
@@ -194,6 +205,8 @@ var setuwin_scroll_acc = 0;
 # 1 once setu has reported the connection gone. Final: setu documents -6 as "stop on it", so later
 # polls answer WIN_EV_CLOSE without touching the dead fd again. `win_open` clears it.
 var setuwin_gone = 0;
+# 1 while the last present was refused with nothing sent; see `win_present_owed`.
+var setuwin_owed = 0;
 # ⛔ ALLOCATED ONCE. This function runs every frame, `setu_msg_new` is an `alloc`, and `alloc` has no
 # free: allocating the message per call leaked 80 B a frame for the life of the terminal (measured:
 # 8,000 B over 100 idle polls). Reuse is setu's intended shape — `setu_decode` commits only a fully

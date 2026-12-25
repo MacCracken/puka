@@ -175,13 +175,15 @@ fn fb__fill_rect(x, y, w, h, rgb): i64 {
 # (alloc does not), ensure kashi's built-in fonts are loaded, and mark every
 # row dirty so the first fb_render() paints the whole screen. Call after
 # grid_init/term_init (so cols/rows are known) and after alloc_init().
+# ⚠ This and fb_resize are the engine's only allocations, and the buffer is used from one frame to the
+# next. A host that bounds the engine with `alloc_push` calls both outside the scope.
 # Returns 0 on success, -1 on bad size / OOM.
 fn fb_init(cell_w, cell_h): i64 {
     kashi_font_init();                       # idempotent — built-in fonts ready
     if (cell_w < 1) { cell_w = 1; }
     if (cell_h < 1) { cell_h = 1; }
     # Bound cell metrics so W*H*3 cannot wrap i64 (no real console cell exceeds
-    # this). With cols<=132 / rows<=64 already bounded by the grid, this keeps
+    # this). With cols<=480 / rows<=144 already bounded by the grid, this keeps
     # fb_w/fb_h small-positive; a genuinely-too-large request then fails cleanly
     # at alloc() instead of wrapping sz into a tiny, undersized buffer.
     if (cell_w > 256) { cell_w = 256; }
@@ -251,10 +253,10 @@ fn fb_set_default_colors(fg_rgb, bg_rgb): i64 {
 # bits only (unset bits leave the already-painted background). Sourced from
 # kashi's freestanding font core: kashi_glyph_row returns one row byte,
 # bit 7 = leftmost pixel. Clamped to the cell box so an oversized glyph never bleeds into a neighbour.
-# ⛔ THE GRID HOLDS UNICODE AND KASHI TAKES CP437 CELLS, and they agree only for ASCII. Passing the
-# codepoint through drew U+00E7 as cell 0xE7 (tau), so all of Latin-1 was wrong, and U+2500 had no
-# glyph at all, so every box-drawing border (htop, tmux, ncurses) was invisible. A codepoint with no
-# cell draws nothing.
+# ⛔ THE GRID HOLDS UNICODE AND KASHI TAKES CELLS OF ITS OWN: CP437's, then the dashes, quotes, arrows and
+# marks it added after them. The two agree only for ASCII. Passing the codepoint through drew U+00E7 as
+# cell 0xE7 (tau), so all of Latin-1 was wrong, and U+2500 had no glyph at all, so every box-drawing
+# border (htop, tmux, ncurses) was invisible. A codepoint with no cell draws nothing.
 fn fb__glyph_draw(cp, x_px, y_px, fg_rgb): i64 {
     var cell = kashi_cp437_from_unicode(cp);
     if (cell == 0) { return 0; }

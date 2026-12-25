@@ -290,6 +290,9 @@ fn puka_terminal(rows, cols, frames): i64 {
         # Frame 0 always goes, so the window exists before the shell has printed anything.
         if (dst == 0) { if (f == 0) { puka__say("puka: no present buffer\n", 24); } }
         elif (painted > 0 || f == 0) { puka__present(dst, f); }
+        # A frame the compositor could not take goes again as it stands: nothing is repainted, so without
+        # this a quiet shell would leave the window at its old size after a resize was refused.
+        elif (win_present_owed(0) == 1) { win_present_commit(0, 0, 0, fb_width(), fb_height()); }
 
         # ⭐ INPUT: compositor -> engine -> child. `win_poll_events` latches one key per frame and
         # `win_next_key` hands it over as [evdev keycode, value, mods] — the SAME shape the Wayland
@@ -338,8 +341,7 @@ fn puka_terminal(rows, cols, frames): i64 {
                         # pixel buffer to the grid's new extent.
                         term_resize(nrows, ncols);
                         if (fb_resize() < 0) { puka__say("puka: fb refit FAILED after resize\n", 35); }
-                        # ⚠ On agnos this is accepted and ignored until 0.8.6 (src/pty.cyr). The sizes
-                        # are the grid's, because `term_resize` may have clamped what was asked for.
+                        # The sizes are the grid's, because `term_resize` may have clamped what was asked for.
                         pty_set_winsize(pty_master, grid_get_rows(), grid_get_cols());
                         puka__say("puka: resized by the compositor -- grid ", 40);
                         puka__say_num(grid_get_cols()); puka__say("x", 1);
@@ -410,4 +412,7 @@ fn main(): i64 {
 }
 
 fn _entry(): i64 { var r = main(); syscall(SYS_EXIT, r); return 0; }
+# tests/terminal_window.tcyr includes this file to run the loop itself, against its own compositor.
+#ifndef PUKA_LOOP_UNDER_TEST
 _entry();
+#endif

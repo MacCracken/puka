@@ -17,6 +17,9 @@ dependencies. Cyrius emits Linux + agnos (+ rv64 / bare-metal), not macOS. A
 terminal emulator is a core piece of the AGNOS console surface and must run
 natively on the AGNOS framebuffer, on iron, with no foreign runtime.
 
+*Correction (0.7.4): Cyrius does emit macOS programs, for x86_64 and arm64. The
+decision does not rest on that sentence.*
+
 The decision: embed an existing engine, or reimplement.
 
 ## Decision

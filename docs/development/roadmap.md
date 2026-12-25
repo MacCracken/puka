@@ -33,21 +33,20 @@ releases after it.
 
 | need | owner | status | gates |
 |---|---|---|---|
-| A clipboard / selection transport | setu + aethersafha | no message exists, not on a roadmap yet | 0.8.4 |
+| A clipboard / selection transport | setu + aethersafha | no message exists; aethersafha roadmap D9 | 0.8.4 |
 | Window title and app_id | setu + aethersafha | no message exists; aethersafha roadmap D9 | 0.8.5 |
-| `sys_chan_winsz_set` for the agnos terminal size | cyrius (open issue), agnos ≥ 1.57.17 | filed, not shipped at cyrius 6.7.18 | 0.8.6 |
-| A partial frame then EOF reads as idle forever (audit A-18) | setu | found 2026-11-06, unfixed at 0.9.1 | next setu pin |
-| `dh_canvas_blit_rgb24` allocates per frame, leaking 32 B per damaged frame | dhancha | one-line fix, found 2026-11-08 | next dhancha pin |
-| `cyrius distlib` hides a bundle's leaves behind a named dep's requires block | cyrius | not filed; worked around with `--no-default-features` | nothing |
+| A partial frame then EOF reads as idle forever (audit A-18) | setu | found 2026-11-06, unfixed at 0.9.2 | next setu pin |
+| `cyrius distlib` hides a bundle's leaves behind a named dep's requires block | cyrius | not filed, still so at 6.7.24; worked around with `--no-default-features` | nothing |
 
 ## 0.7.x — Hardening, and answering the host
 
 | version | ships |
 |---|---|
 | **0.7.3** | **P(-1) sweep:** full code audit, security repairs, refactor and optimization. Headless tests and fuzzing for the Wayland wire parser, the last untested boundary. |
-| **0.7.4** | **Retire the console edges:** `src/render/fbdev.cyr`, the evdev device layer and `programs/puka_session.cyr`. Consolidate the setu programs that `src/main.cyr` superseded. `fb.cyr` stays, and `evdev__keymap` moves into `input/keymap.cyr`, because `main.cyr` still needs it. |
-| **0.7.5** | **A reply path, then DA and DSR:** the engine has no way to answer the host yet. `CSI c`, `CSI > c`, `CSI 5 n` and `CSI 6 n`, so programs that probe the terminal stop waiting on a timeout. |
-| **0.7.6** | **Charsets and origin mode:** `ESC (` / `ESC )`, SI/SO, DEC Special Graphics, and the DECOM edge cases. |
+| **0.7.4** | **cyrius 6.7.24 and the latest dependencies.** The agnos terminal size (was 0.8.6), and the characters past CP437 that kashi can draw now. |
+| **0.7.5** | **Retire the console edges:** `src/render/fbdev.cyr`, the evdev device layer and `programs/puka_session.cyr`. Consolidate the setu programs that `src/main.cyr` superseded. `fb.cyr` stays, and `evdev__keymap` moves into `input/keymap.cyr`, because `main.cyr` still needs it. |
+| **0.7.6** | **A reply path, then DA and DSR:** the engine has no way to answer the host yet. `CSI c`, `CSI > c`, `CSI 5 n` and `CSI 6 n`, so programs that probe the terminal stop waiting on a timeout. |
+| **0.7.7** | **Charsets and origin mode:** `ESC (` / `ESC )`, SI/SO, DEC Special Graphics, and the DECOM edge cases. |
 
 The P(-1) sweep that CLAUDE.md requires before each minor runs at the end of each line.
 
@@ -61,14 +60,14 @@ The P(-1) sweep that CLAUDE.md requires before each minor runs at the end of eac
 | **0.8.3** | **Keyboard:** CapsLock and non-US keymaps. |
 | **0.8.4** ⛔ | **Selection and clipboard**, once setu carries it. |
 | **0.8.5** ⛔ | **Window titles** (OSC 0 / 2), once setu carries them. |
-| **0.8.6** ⛔ | **The agnos terminal size**, so a program in puka sees its own window, once cyrius has the wrapper. |
 
 ## 0.9.x — GPU cells and the freeze
 
 The blocker this used to cite, mabda's 64 KiB `va_map` bug, was fixed in mabda 3.4.2. What remains is the
 work. The design is a single full-screen pass reading the grid as a storage buffer and the atlas as a
 texture, into a render target. `src/render/atlas.cyr` and the `pgpu_*` seam already exist; no entry point
-includes the seam yet.
+includes the seam yet. ⚠ The atlas packs CP437's 256 cells only. The dashes, curly quotes, arrows and marks that
+`fb.cyr` draws are kashi's cells 0x100 to 0x12D, so 0.9.1's pixel comparison needs them added.
 
 | version | ships |
 |---|---|
@@ -86,7 +85,7 @@ release is tagged.
 ## After 1.0
 
 - **Engine extraction** (ADR-0002), when the command center arrives as a second consumer.
-- **Wide and vector glyphs** through `rekha` + `sadish`. `kashi` covers CP437 only, so a width-2 cell paints its background and no glyph.
+- **Wide and vector glyphs** through `rekha` + `sadish`. `kashi` has no wide glyph, so a width-2 cell paints its background and nothing else.
 - **Zero-copy GPU present**, once `mabda` has a public export path for it.
 - **Wayland depth:** key repeat, pointer, clipboard and dmabuf, to take that backend past a working second window.
 - **A bare-framebuffer agnos console**, with no compositor, behind the same `win_*` seam.
@@ -94,7 +93,7 @@ release is tagged.
 
 ## Out of scope for v1.0
 
-- **X11 / macOS / Windows window backends.** Designed for behind the `win_*` seam. macOS needs a Cyrius Darwin backend, which is cyrius-side.
+- **X11 / macOS / Windows window backends.** Designed for behind the `win_*` seam. Cyrius builds macOS programs, and the engine compiles for macOS at 6.7.24. A terminal there still needs a way to open a window, which the stdlib does not have, and a PTY in `src/pty.cyr`.
 - **Sixel / Kitty / iTerm2 image protocols.**
 - **Ligatures and complex text shaping.** They need `rekha` vector fonts.
 - **Tabs, splits and a config UI inside puka.** Multiplexing belongs to the command center.

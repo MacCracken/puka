@@ -113,6 +113,10 @@ fn win_present_commit(win, x, y, w, h): i64 {
     return 0;
 }
 
+# ⚠ ABI PARITY. The buffer is this client's own and stays mapped, so no commit here is refused for want
+# of one, and nothing is owed. The setu backend's can be.
+fn win_present_owed(win): i64 { return 0; }
+
 # Read + dispatch pending wayland events; return an OR-mask of WIN_EV_*.
 # Call only when win_fd is poll-readable (it does one read).
 fn win_poll_events(win): i64 {

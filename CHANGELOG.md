@@ -4,6 +4,118 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-24 — cyrius 6.7.24, a window size on agnos, and the AGPL
+
+The toolchain moves to cyrius 6.7.24 and every dependency to its latest release, and puka takes what that makes
+possible: programs in puka on agnos learn the size of their window, and characters that used to draw blank are drawn.
+The console edges that were planned for this number retire at 0.7.5.
+
+### Changed — the license is now AGPL-3.0-only
+
+puka moves from GPL-3.0-only to **AGPL-3.0-only**, the license aethersafha has. `LICENSE`, `cyrius.cyml`, `README.md` and
+`CLAUDE.md` say so. 0.7.3 and earlier stay under the terms they were released with.
+
+### Fixed — the agnos terminal has a window size
+
+A program in puka on agnos could not learn how big its window is: `pty_set_winsize` did nothing there. It now sets the
+size of the terminal's channel, before the shell starts and at every resize. This needs agnos 1.57.17 or later. An
+older kernel refuses it, and the terminal works as before.
+
+### Fixed — the window after a resize
+
+- **A refused frame was never tried again.** setu can refuse a new size: on agnos when no buffer is free, and from
+  0.9.2 on Linux while 32 replaced buffers wait to be read. puka presents only when the screen changes, so after a
+  refusal a quiet shell kept its old size in the window until its next output. The same frame is now offered again,
+  once per turn of the loop, until setu takes it. Asking again allocates nothing.
+- **Dragging the window's edge could end puka** (setu 0.9.2). A resize removed the old buffer while the compositor
+  could still be about to read it, and aethersafha disconnects a client for that. setu keeps the buffer until it has
+  been read. setu measured the fault and its repair; puka did not repeat that.
+
+### Fixed — characters that drew blank
+
+kashi 1.4.0 draws 135 more characters, and puka draws every one: dashes, curly quotes, bullets, arrows, check marks,
+`×`, and heavy and rounded box lines (as light, square ones). A frame was compared with 0.7.3's for each character
+from U+0020 to U+2FFF and for U+FFFD: those 135 changed, and nothing else did. 300 random streams of ASCII text,
+control sequences and resizes gave the same frames too.
+
+### Fixed — memory
+
+- **A host could take the scrollback and the other screen away.** `dist/puka.cyr` allocated both on first use and kept
+  them, so a host that fed the engine inside `alloc_push` (cyrius 6.7.19) and then reused that memory got its own data
+  back as the screen. Both are static now, and feeding the engine allocates nothing. Only `fb_init` and `fb_resize`
+  allocate, and the source says to call them outside such a scope.
+- **Presenting allocates nothing.** The 32 B per damaged frame that 0.7.3 left are gone with dhancha 0.13.0.
+- ⚠ **Static data grows from 1,147,560 to 9,933,160 B.** It adds nothing to the file, and Linux gives it memory when it
+  is touched. agnos gives it memory when the program starts, so puka takes those 8.8 MB there from the beginning
+  instead of when an application first switches screens or a line first scrolls off.
+
+### Changed — toolchain and dependencies
+
+| | was | now | what reaches puka |
+|---|---|---|---|
+| cyrius | 6.7.18 | **6.7.24** | `sys_chan_winsz_set`, smaller and faster code |
+| kashi | 1.3.0 | **1.5.0** | the characters above; no glyph that drew before moves |
+| setu | 0.9.1 | **0.9.2** | a resize no longer removes a buffer that is still to be read |
+| dhancha | 0.11.1 | **0.13.0** | a present that allocates nothing |
+| sadish, rupa, rekha | 0.12.1, 0.2.1, 1.1.2 | **0.12.2, 0.2.2, 1.3.1** | nothing; they come through dhancha |
+
+- **`cyrius.lock` was deleted and regenerated:** 43 entries, 6 pinned by commit. The stdlib brings three more modules
+  into `lib/`: `alloc_scope`, `mmap` and `tls_hostid`.
+- **The Wayland backend calls the stdlib's `sys_sendmsg`, `sys_memfd_create` and `sys_ftruncate`** instead of its own
+  syscall numbers. This removes a warning from its aarch64 build.
+- **CI and release download the toolchain's installer before running it.** In `curl … | sh` a failed download counted
+  as success, and a later step failed instead.
+- **Stale statements corrected:** `SECURITY.md` said that no release exists, `CONTRIBUTING.md` that puka is in its
+  design phase, and the getting-started guide that the release binary is only a demo. The roadmap and four other
+  files said that Cyrius cannot build macOS programs. It can, and the engine compiles for macOS. A terminal there
+  still needs a way to open a window, and a PTY.
+
+### Tests
+
+821 assertions across 21 files, from 770 across 19.
+
+- **`tests/terminal_window.tcyr`** runs the release binary's own loop against a compositor in the test, which stops
+  reading during 48 resizes. Without the repair above, the last size never arrives. The program in the terminal
+  reports the size of its window at the start, after one resize and after the 48. Without the loop's call that passes
+  a new size on, the two later reports never come. This test runs on Linux only.
+- **`tests/alloc_scope.tcyr`** drives the engine inside a host's `alloc_push`. Without the repair 6 of its 10
+  assertions fail.
+- `window_setu`, `screen_edges`, `wayland` and `pty` gained cases for the repairs above, and for the size a child on
+  Linux is born with.
+- `tests/ui.tcyr` and `tests/engine_bundle.tcyr` ended with a raw `syscall(60, …)`, which on agnos is `winsize` and
+  not exit. `tests/pty.tcyr` killed its child with a raw `syscall(62, …)`, which on aarch64 is `lseek`, so the child
+  lived on and the test hung there. All three use the stdlib's names now.
+
+### Performance
+
+Best of 30 runs, alternating with 0.7.3 on a machine loaded with other work, so only the ratio means something:
+`vt_feed` printable 25 → 15 ns, CSI SGR 223 → 139 ns, `term_feed` 409 → 327 ns, `grid_scroll_up` 18.29 → 17.45 µs,
+`fb_render` 80×24 2.81 → 2.18 ms.
+
+### Sizes
+
+| build (bytes) | 0.7.3 | 0.7.4 | Δ |
+|---|---|---|---|
+| Linux, `CYRIUS_DCE=1` (CI / release) | 1,436,232 | 244,880 | −1,191,352 (−83.0%) |
+| `--agnos` | 1,943,216 | 694,400 | −1,248,816 (−64.3%) |
+
+### Verification
+
+- **CI:** every step of `ci.yml`, and the release workflow's build, run here and pass. The toolchain step installed
+  into an empty home directory, and the other steps passed with what it installed. Given an address with no file
+  behind it, the step fails.
+- **Tests:** 821 passed, 0 failed. **Fuzz:** 29,297 green, also under `--poison`.
+- **Static checks:** lint 0 warnings across `src/`, `programs/` and `tests/`, `fmt --check` clean, `vet` 14 deps, 0 untrusted,
+  0 missing, `deps --verify` 43/0, `deps --locked` clean.
+- **aarch64, under qemu-user:** every test passes, except `terminal_window`, which skips there.
+- **agnos 1.58.2, in QEMU:** a child asked for its size before and after a resize got 100x30 and then 120x40. With
+  0.7.3's code it got no size. In the aethersafha 0.17.7 desktop, with 4 CPUs, puka opened its window, ran a program from
+  agnsh, and followed four maximize and restore keys. ⚠ The maximized frames were refused: a shared buffer holds at
+  most 2 MB there, where there is no GPU. That limit is not new.
+- ⚠ **`cyrius distlib` still needs `--no-default-features`** at 6.7.24.
+- ⚠ **Not run:** anything on iron or on an agnos older than 1.57.17, the GPU probes, and puka against a real compositor
+  on Linux.
+
 ## [0.7.3] - 2026-11-08 — the P(-1) sweep: 60 findings, and a roadmap that describes the project
 
 A full line-by-line audit, filed in [`docs/audit/2026-11-08-audit.md`](docs/audit/2026-11-08-audit.md), which has

@@ -5,6 +5,7 @@
 # grid). Linux-only and skip-clean: if a sandbox/seccomp policy blocks
 # /dev/ptmx or fork, it prints a SKIP marker and passes trivially rather
 # than faking a result (matching darshana/tests/pty.tcyr discipline).
+# The agnos backend needs the agnos kernel under it, so nothing here runs it.
 
 include "src/parser.cyr"
 include "src/grid.cyr"
@@ -82,6 +83,22 @@ fn main() {
         }
     }
 
+    test_group("pty: the child knows the size of its window");
+    term_init(24, 80);
+    if (pty_open() >= 0) {
+        if (pty_spawn("/bin/stty", "size", 0, 30, 100) > 0) {
+            var sr = 0;
+            while (sr < 40) {
+                pty_pump(20);
+                if (grid_cursor_row() > 0) { sr = 40; }
+                sr = sr + 1;
+            }
+            pty_wait();
+            assert(row_eq(0, "30 100"), "it is born with 30 rows and 100 columns");
+        }
+        pty_close();
+    }
+
     test_group("pty: the login name stays inside its buffer");
     assert(streq(pty_login_name("/usr/bin/zsh"), "-zsh") == 1, "-basename");
     assert(streq(pty_login_name("bash"), "-bash") == 1, "a bare name");
@@ -122,7 +139,7 @@ fn main() {
             }
             assert_gt(got, 0, "the flood arrives");
             assert_lte(got, PTY_PUMP_MAX + 1024, "and one pump returns having read no more than its cap");
-            syscall(62, pty_child_pid, 9);       # SIGKILL
+            sys_kill(pty_child_pid, 9);          # SIGKILL
             pty_wait();
         }
         pty_close();
@@ -130,7 +147,7 @@ fn main() {
     #endif
 
     #ifndef CYRIUS_TARGET_LINUX
-    skip("pty backend is Linux-only (agnos PTY is M5)");
+    skip("these tests start Linux programs");
     assert(1, "skipped: non-linux target");
     #endif
 

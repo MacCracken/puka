@@ -189,7 +189,7 @@ fn main() {
     #ifdef CYRIUS_TARGET_LINUX
     test_group("sends never block and never kill");
     var sv[16];
-    if (syscall(53, 1, 1, 0, &sv) == 0) {         # socketpair(AF_UNIX, SOCK_STREAM)
+    if (sys_socketpair(1, 1, 0, &sv) == 0) {      # AF_UNIX, SOCK_STREAM
         wl_reset();
         wl_fd = load32(&sv);
         var peer = load32(&sv + 4);
@@ -204,11 +204,26 @@ fn main() {
         assert_eq(wl__send(8), 0 - 1, "later sends do nothing");
         sys_close(peer);
         sys_close(wl_fd);
-        if (syscall(53, 1, 1, 0, &sv) == 0) {
+        if (sys_socketpair(1, 1, 0, &sv) == 0) {
             wl_reset();
             wl_fd = load32(&sv);
             sys_close(load32(&sv + 4));
             assert_eq(wl__send(8), 0 - 1, "a send to a dead compositor reports it, with no SIGPIPE");
+            sys_close(wl_fd);
+        }
+        if (sys_socketpair(1, 1, 0, &sv) == 0) {
+            wl_reset();
+            wl_fd = load32(&sv);
+            var px = shm_create(16, 4);
+            assert(px != 0, "the shared pixel buffer is made and offered");
+            if (px != 0) { store32(px + 63 * 4, 0x00AABBCC); }
+            var last[8];
+            store64(&last, 0);
+            assert_eq(sys_lseek(shm_fd, 0, 2), 256, "it is 16 x 4 pixels of 4 bytes");
+            sys_lseek(shm_fd, 252, 0);
+            file_read(shm_fd, &last, 4);
+            assert_eq(load32(&last), 0x00AABBCC, "and what is drawn is what the compositor reads");
+            sys_close(load32(&sv + 4));
             sys_close(wl_fd);
         }
     }

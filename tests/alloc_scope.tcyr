@@ -1,0 +1,52 @@
+# alloc_scope.tcyr — a host may bound what the engine allocates.
+#
+# `alloc_push` routes every `alloc` to the host's own allocator until `alloc_pop`, and the host may then
+# reset that allocator. The other screen and the scrollback outlive one call into the engine, so they
+# cannot live in memory the host is free to take back.
+include "src/parser.cyr"
+include "src/grid.cyr"
+include "src/unicode.cyr"
+include "src/terminal.cyr"
+
+var HOST_ARENA_BYTES = 16777216;
+
+# Take back everything the engine allocated from `al` and write over it, as a host's next step would.
+fn host_reuses(al): i64 {
+    reset_via(al);
+    var p = alloc_via(al, HOST_ARENA_BYTES / 2 + HOST_ARENA_BYTES / 4);
+    if (p == 0) { return 0 - 1; }
+    memset(p, 0x5A, HOST_ARENA_BYTES / 2 + HOST_ARENA_BYTES / 4);
+    reset_via(al);
+    return 0;
+}
+
+fn main() {
+    alloc_init();
+    var al = arena_allocator(HOST_ARENA_BYTES);
+    term_init(4, 20);
+
+    test_group("the scrollback and the other screen survive the host's allocation scope");
+    assert_eq(alloc_push(al), 0, "the scope opens");
+    term_feed_str("FIRST\r\nB\r\nC\r\nD\r\nE");     # FIRST scrolls off
+    term_feed_str("\x1b[?1049h");                      # what vim, less and htop send
+    term_feed_str("ALT");
+    assert_eq(alloc_scope_used(), 0, "feeding the engine allocates nothing");
+    assert_eq(alloc_pop(), 0, "and closes");
+    assert_eq(host_reuses(al), 0, "the host reuses its memory");
+
+    term_feed_str("\x1b[?1049l");
+    assert_eq(grid_glyph(0, 0), 0x42, "the primary screen comes back");
+    assert_eq(grid_glyph(3, 0), 0x45, "down to its last row");
+    assert_eq(grid_fg(0, 0), 0, "in its own colours");
+    grid_scroll_view(1);
+    assert_eq(grid_vglyph(0, 0), 0x46, "the line that scrolled off is still history");
+    assert_eq(grid_vfg(0, 0), 0, "and so are its colours");
+    grid_view_reset();
+
+    term_feed_str("\x1b[?47h");
+    assert_eq(grid_glyph(0, 0), 0x41, "the other screen kept what was drawn on it");
+    return assert_summary();
+}
+
+fn _entry(): i64 { var rc = main(); syscall(SYS_EXIT, rc); return 0; }
+_entry();

@@ -8,14 +8,13 @@
 
 ## Supported versions
 
-puka is **pre-release**. No tagged release exists yet, so there is no
-supported-version matrix. Until the first release, only the tip of the default
-branch is in scope.
+puka is **pre-1.0**. Only the latest release and the tip of the default branch
+are in scope.
 
 | Version | Supported |
 | ------- | --------- |
-| `main` (unreleased) | ✅ best-effort |
-| any tagged release  | — none yet |
+| the latest release, and `main` | ✅ best-effort |
+| older releases | — |
 
 ## The AGNOS security model
 
@@ -40,8 +39,8 @@ issue for an unfixed flaw.
   disclosure is appreciated; please give a reasonable window before public
   disclosure.
 
-Fixes are tracked per the AGNOS first-party process; CVE-severity findings are
-recorded under `docs/audit/` once the security-audit pass exists.
+Fixes are tracked per the AGNOS first-party process; the security audits are
+filed under [`docs/audit/`](docs/audit/).
 
 ## Scope notes
 

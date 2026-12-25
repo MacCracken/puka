@@ -428,7 +428,7 @@ fn term_csi(final): i64 {
     if (final == 0x62) { return term__repeat(p1); }                                              # REP
     if (final == 0x73) { return term__save_cursor(); }                                           # SCOSC
     if (final == 0x75) { return term__restore_cursor(); }                                        # SCORC
-    # DA ('c') / DSR ('n') need a reply path to the host: 0.7.5 on the roadmap.
+    # DA ('c') / DSR ('n') need a reply path to the host: 0.7.6 on the roadmap.
     return 0;
 }
 
@@ -644,12 +644,11 @@ fn term__dec_mode_one(m, set): i64 {
 # cursor, switches to the alt buffer, and clears it; exit switches back and
 # restores the cursor. Guarded so a repeated set/reset is a no-op (no double
 # save/restore). The buffer swap preserves the primary screen (grid.cyr).
-# If the alt buffer cannot be allocated, nothing happens: clearing anyway would wipe the primary.
 fn term__alt_screen(set): i64 {
     if (set == 1) {
         if (grid_in_alt() == 0) {
             term__save_cursor();
-            if (grid_alt_screen(1) != 0) { return 0; }
+            grid_alt_screen(1);
             grid_clear_all();
             grid_cursor_set(0, 0);
             term_pending_wrap = 0;
@@ -665,7 +664,7 @@ fn term__alt_screen(set): i64 {
 
 # ---- ESC dispatch ------------------------------------------------------
 fn term_esc(final): i64 {
-    if (vt_inter_count() > 0) { return 0; }   # charset designators (ESC ( B): 0.7.6 on the roadmap
+    if (vt_inter_count() > 0) { return 0; }   # charset designators (ESC ( B): 0.7.7 on the roadmap
     if (final == 0x44) { term_index(); return 0; }            # IND (ESC D)
     if (final == 0x4d) { term_reverse_index(); return 0; }    # RI  (ESC M)
     if (final == 0x45) { term_newline(); return 0; }          # NEL (ESC E)

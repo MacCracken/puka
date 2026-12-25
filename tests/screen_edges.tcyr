@@ -30,7 +30,7 @@ fn cell_inked(r, c): i64 {
     return 0;
 }
 
-# 1 if the glyph painted at (0, 0) is exactly kashi's CP437 `cell`.
+# 1 if the glyph painted at (0, 0) is exactly kashi's `cell`.
 fn cell_is(cell): i64 {
     var p = fb_buf();
     var w = fb_width();
@@ -64,12 +64,19 @@ fn main() {
     term_init(4, 20);
     fb_init(8, 16);
 
-    test_group("glyphs are looked up through CP437");
+    test_group("glyphs are looked up as kashi's cells");
     paint("\xc3\xa7");
     assert_eq(cell_is(0x87), 1, "U+00E7 draws the c-cedilla cell");
     paint("\xe2\x94\x80");
     assert_eq(cell_inked(0, 0), 1, "U+2500 draws something");
     assert_eq(cell_is(0xC4), 1, "U+2500 draws the box-drawing cell");
+    paint("\xe2\x80\x94");
+    assert_eq(cell_inked(0, 0), 1, "U+2014, past CP437, draws something");
+    assert_eq(cell_is(0x121), 1, "U+2014 draws kashi's em dash");
+    paint("\xe2\x94\x81");
+    assert_eq(cell_is(0xC4), 1, "U+2501, a heavy line, draws the light one's cell");
+    paint("\xff");
+    assert_eq(cell_inked(0, 0), 1, "a byte that is not UTF-8 shows the replacement character");
     paint("\xc4\x80");
     assert_eq(cell_inked(0, 0), 0, "a codepoint with no cell draws nothing");
 
@@ -143,8 +150,7 @@ fn main() {
     var before = alloc_used();
     i = 0;
     while (i < 1000) { puka_ui_present(dst, w, h, w); i = i + 1; }
-    # ⚠ 32 B per frame remains, from the alloc inside dhancha's dh_canvas_blit_rgb24 (state.md, Dep gaps).
-    assert_lte(alloc_used() - before, 32000 + 32, "a present does not allocate its own surface header");
+    assert_eq(alloc_used() - before, 0, "1,000 presents allocate nothing");
 
     term_init(4, 20);
     fb_init(8, 16);

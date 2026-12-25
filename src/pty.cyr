@@ -1,15 +1,14 @@
-# pty.cyr — pseudo-terminal + child-process plumbing (Linux backend).
+# pty.cyr — pseudo-terminal + child-process plumbing.
 #
-# Allocates a PTY pair, forks a child wired to the slave as its controlling
-# terminal, execs a program, and pumps the master's output into term_feed()
-# (terminal.cyr). This is the I/O edge that turns the headless core into a
-# real terminal hosting a real process.
+# Opens a terminal pair, starts a program on its far end, and pumps that
+# program's output into term_feed() (terminal.cyr). This is the I/O edge that
+# turns the headless core into a real terminal hosting a real process.
 #
-# Linux-only (devpts ABI: TIOCSPTLCK / TIOCGPTN). The AGNOS-native PTY
-# surface is a kernel gap scheduled for M5; on non-Linux targets the calls
-# are stubs that report "unsupported". PTY-master setup mirrors the proven
-# sequence in darshana/tests/pty.tcyr; the fork/execve/argv build mirrors
-# the cyrius stdlib process.cyr `_exec3`.
+# Two backends behind one set of names. Linux: devpts (TIOCSPTLCK / TIOCGPTN),
+# fork and execve; the master setup mirrors the sequence in
+# darshana/tests/pty.tcyr and the argv build the cyrius stdlib's process.cyr
+# `_exec3`. AGNOS: the `#97` channel band, below. On every other target the
+# calls are stubs that report "unsupported".
 #
 # Child spawn uses explicit argv (never a shell string) — no command
 # injection surface (SECURITY.md / CLAUDE rule).
@@ -325,16 +324,19 @@ fn pty_close(): i64 {
 # `sys_read`, and that is the whole point — a channel every program must be rewritten for would be an
 # API, not a PTY.
 #
-# ⚠ NO WINDOW SIZE YET. `rows`/`cols` are accepted and ignored so the call sites stay identical across
-# targets. agnos 1.57.17 has the `#97` window-size ops; this takes them when cyrius ships the wrapper
-# (0.8.6 on the roadmap). Faking it here would let a caller believe the child was told.
+# ⭐ THE WINDOW SIZE BELONGS TO THE CHILD'S END, AND THIS END SETS IT (`#97` op 6, agnos >= 1.57.17).
+# A program in the terminal reads it with `sys_chan_winsz` (`winsize #60` answers for the console, not for
+# this window), and a change raises SIGWINCH in the ones that watch for it. An older kernel has no such op
+# and answers a negative code; the terminal then works as before, with a child that cannot learn its size.
 
 var pty_master = 0;          # our end of the channel (0 = unset; fds are > 0 after stdio)
 var pty_child_pid = 0;
 var pty_child_fd = 0 - 1;    # the fd index the child will hold, as returned by CH_ENDOW
 var pty_login_argv0 = 0;     # accepted for source compatibility; agnos spawn takes no argv[0] override
 
-fn pty_set_winsize(fd, rows, cols): i64 { return 0; }   # see the NO WINDOW SIZE note above
+# Size the terminal whose near end is `fd`. Pixels are left unknown, as on Linux. Returns 0, or a
+# negative CH_E_* when `fd` is no such end, a dimension is 0, or the kernel is too old.
+fn pty_set_winsize(fd, rows, cols): i64 { return sys_chan_winsz_set(fd, cols, rows, 0, 0); }
 
 # ⚠ THE FD PAIR LANDS IN A STATIC, NOT A FRESH `alloc`. `pty_open` can be called again after a
 # `pty_close` (a re-attach), and `alloc` has no free — so a per-open allocation was a slow leak on a
@@ -360,6 +362,9 @@ fn pty_spawn(path, arg1, arg2, rows, cols): i64 {
     if (pty_child_fd < 0) { return 0 - 1; }
     if (arg1 != 0) { return 0 - 2; }     # unsupported here — see above
     if (arg2 != 0) { return 0 - 2; }
+    # Sized before it is handed over, so the child is born with it. A refusal is not a reason to have no
+    # shell: see the window-size note above.
+    pty_set_winsize(pty_master, rows, cols);
     # PTY mode: install this endpoint at the child's fd 0, 1 AND 2.
     var cfd = sys_chan_endow_stdio(pty_child_fd);
     if (cfd < 0) { return 0 - 1; }

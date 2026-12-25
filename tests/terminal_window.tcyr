@@ -1,0 +1,262 @@
+# terminal_window.tcyr — the whole terminal, run by a compositor: src/main.cyr's loop, its setu window and
+# a real program on a real PTY. The program prints nothing, so a frame that arrives here was sent for a
+# reason the test gave.
+#
+# This program plays all three. It starts itself again as the terminal, with `$SETU_SOCKET` pointing at the
+# socket it listens on, and is the compositor. The terminal then starts it once more as its shell, which
+# reports the size of its terminal to the compositor through a pipe. The pieces have tests of their own; what
+# the loop does with their answers is only seen from the two ends, the window's and the program's.
+#
+# Linux-only and skip-clean: agnos has no AF_UNIX, and a sandbox that refuses the bind, the fork or the
+# PTY prints SKIP rather than faking a result.
+
+#define PUKA_LOOP_UNDER_TEST
+include "src/main.cyr"
+
+fn skip(reason) {
+    syscall(SYS_WRITE, 1, "SKIP terminal_window: ", 22);
+    syscall(SYS_WRITE, 1, reason, strlen(reason));
+    syscall(SYS_WRITE, 1, "\n", 1);
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+
+var tw_path[8];            # "/tmp/puka-window-<pid>.sock"
+var tw_env_path[16];       # "SETU_SOCKET=" + tw_path
+var tw_msg = 0;
+
+var TW_SELF = "/proc/self/exe";
+var TW_TIOCGWINSZ = 0x5413;    # read a terminal's `struct winsize`: u16 rows, u16 columns, two u16 of pixels
+var TW_REPORT_FD = 9;          # the shell's end of the pipe, through both starts
+var tw_reports = 0 - 1;        # the compositor's end, non-blocking
+
+# How far the compositor has read: the size of the last ATTACH, and how many came.
+var tw_w = 0;
+var tw_h = 0;
+var tw_attaches = 0;
+
+fn tw_copy(dst, at, s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) { store8(dst + at + i, load8(s + i)); i = i + 1; }
+    store8(dst + at + i, 0);
+    return at + i;
+}
+
+fn tw_name_socket(): i64 {
+    var at = tw_copy(&tw_path, 0, "/tmp/puka-window-");
+    var div = 1000000;
+    var pid = sys_getpid();
+    while (div > 0) {
+        store8(&tw_path + at, 48 + pid / div % 10);
+        at = at + 1;
+        div = div / 10;
+    }
+    tw_copy(&tw_path, at, ".sock");
+    tw_copy(&tw_env_path, tw_copy(&tw_env_path, 0, "SETU_SOCKET="), &tw_path);
+    return 0;
+}
+
+# Start this program again as the terminal, its console output discarded. Returns the pid.
+fn tw_start(): i64 {
+    var ends[8];
+    if (sys_pipe(&ends) != 0) { return 0 - 1; }
+    tw_reports = load32(&ends);
+    sys_fcntl(tw_reports, 4, 0x800);                     # F_SETFL, O_NONBLOCK
+    var report = load32(&ends + 4);
+    var pid = sys_fork();
+    if (pid != 0) { sys_close(report); return pid; }
+    sys_dup2(report, TW_REPORT_FD);
+    var nul = sys_open("/dev/null", 1, 0);
+    sys_dup2(nul, 1);
+    var av[24];
+    store64(&av, "terminal_window");
+    store64(&av + 8, "terminal");
+    store64(&av + 16, 0);
+    var ev[24];
+    store64(&ev, &tw_env_path);
+    store64(&ev + 8, "SHELL=/proc/self/exe");
+    store64(&ev + 16, 0);
+    sys_execve(TW_SELF, &av, &ev);
+    sys_exit(127);
+    return 0;
+}
+
+# The terminal's shell: report the size of the terminal at the start and at each change, until it is gone.
+fn tw_shell(): i64 {
+    var ws[8];
+    var last = 0;
+    while (sys_ioctl(0, TW_TIOCGWINSZ, &ws) == 0) {
+        if (load32(&ws) != last) {
+            last = load32(&ws);
+            sys_write(TW_REPORT_FD, &ws, 8);
+        }
+        sleep_ms(2);
+    }
+    return 0;
+}
+
+# Read the shell's reports until its terminal is rows x cols, for at most `rounds` waits of 5 ms.
+fn tw_wait_cells(rows, cols, rounds): i64 {
+    var ws[8];
+    var n = 0;
+    while (n < rounds) {
+        if (sys_read(tw_reports, &ws, 8) != 8) { sleep_ms(5); n = n + 1; }
+        elif (load16(&ws) == rows && load16(&ws + 2) == cols) { return 1; }
+    }
+    return 0;
+}
+
+# Take one record from the terminal, waiting at most `ms`. Returns its kind, or 0 when none came.
+fn tw_take(fd, ms): i64 {
+    if (setu_read_msg_ms(fd, tw_msg, ms) <= 0) { return 0; }
+    var k = setu_msg_kind(tw_msg);
+    if (k == SETU_ATTACH) {
+        tw_w = setu_msg_arg(tw_msg, 1);
+        tw_h = setu_msg_arg(tw_msg, 2);
+        tw_attaches = tw_attaches + 1;
+    }
+    return k;
+}
+
+# Read until the terminal has shown a w x h frame, for at most `rounds` waits of 20 ms.
+fn tw_wait_size(fd, w, h, rounds): i64 {
+    var n = 0;
+    while (n < rounds) {
+        if (tw_take(fd, 20) == 0) { n = n + 1; }
+        if (tw_w == w && tw_h == h) { return 1; }
+    }
+    return 0;
+}
+
+# 1 once the terminal has received everything sent to it, or 0 after `rounds` waits of 5 ms.
+fn tw_wait_read(fd, rounds): i64 {
+    var unread[8];
+    var n = 0;
+    while (n < rounds) {
+        store64(&unread, 1);
+        sys_ioctl(fd, SETU_SIOCOUTQ, &unread);
+        if (load32(&unread) == 0) { return 1; }
+        sleep_ms(5);
+        n = n + 1;
+    }
+    return 0;
+}
+
+var tw_status = 0 - 1;     # the terminal's wait status, once it is known
+
+# 1 once the terminal has exited; its status is then in tw_status.
+fn tw_exited(pid): i64 {
+    var st[8];
+    store64(&st, 0);
+    if (sys_waitpid(pid, &st, 1) != pid) { return 0; }                  # WNOHANG
+    tw_status = load32(&st);
+    return 1;
+}
+
+# Our end of the connection, or -1 when the terminal exited or took more than about 20 s. The listener
+# does not block.
+fn tw_accept(sfd, pid): i64 {
+    var n = 0;
+    while (n < 4000) {
+        var c = setu_accept(sfd);
+        if (c >= 0) { return c; }
+        if (tw_exited(pid) == 1) { return 0 - 1; }
+        sleep_ms(5);
+        n = n + 1;
+    }
+    tw_reap(pid);
+    return 0 - 1;
+}
+
+# Wait for the terminal to exit and return its status, or -1 if it had to be killed after about 20 s.
+fn tw_reap(pid): i64 {
+    var n = 0;
+    while (n < 4000) {
+        if (tw_exited(pid) == 1) { return tw_status; }
+        sleep_ms(5);
+        n = n + 1;
+    }
+    sys_kill(pid, 9);
+    sys_waitpid(pid, 0, 0);
+    return 0 - 1;
+}
+
+fn tw_compositor(): i64 {
+    tw_name_socket();
+    tw_msg = setu_msg_new();
+    var sfd = setu_listen(&tw_path);
+    if (sfd < 0) { skip("AF_UNIX listen refused (sandbox)"); assert(1, "skipped"); return assert_summary(); }
+    if (pty_open() < 0) { skip("/dev/ptmx unavailable (sandbox)"); assert(1, "skipped"); return assert_summary(); }
+    pty_close();
+    var pid = tw_start();
+    if (pid < 0) { skip("a pipe or a fork was refused"); assert(1, "skipped"); return assert_summary(); }
+
+    var c = tw_accept(sfd, pid);
+    if (c < 0) {
+        sys_unlinkat(SETU_AT_FDCWD, &tw_path, 0);
+        if (tw_status == 127 * 256) { skip("a program cannot start itself here"); }
+        assert_eq(tw_status, 127 * 256, "the terminal connects, unless it could not be started");
+        return assert_summary();
+    }
+
+    test_group("the terminal opens an 80x24 window");
+    assert_eq(tw_take(c, 20000), SETU_CREATE_SURFACE, "asks for a surface");
+    assert_eq(setu_msg_arg(tw_msg, 0), 640, "80 cells of 8 px wide");
+    assert_eq(setu_msg_arg(tw_msg, 1), 384, "24 cells of 16 px high");
+    setu_send(c, setu_surface_created(1));
+    assert_eq(tw_wait_size(c, 640, 384, 1000), 1, "and shows its first frame");
+    assert_eq(tw_wait_cells(24, 80, 4000), 1, "the program in it has 24 rows and 80 columns");
+
+    test_group("it follows a resize, in whole cells");
+    setu_send(c, setu_configure(1, 805, 500, 0));
+    assert_eq(tw_wait_size(c, 800, 496, 1000), 1, "805x500 is shown at 800x496");
+    assert_eq(tw_wait_cells(31, 100, 4000), 1, "and the program in it now has 31 rows and 100 columns");
+
+    # A drag: more new sizes than setu keeps replaced buffers for, and a compositor that reads none of what
+    # comes back. The later sizes are refused, and no output follows that would repaint the last one.
+    test_group("the last size of a drag is shown once the compositor catches up");
+    while (tw_take(c, 200) != 0) { }
+    var i = 1;
+    while (i <= 48) {
+        setu_send(c, setu_configure(1, 640 + i * 8, 384, 0));
+        i = i + 1;
+    }
+    assert_eq(tw_wait_read(c, 4000), 1, "the terminal took all 48 sizes");
+    sleep_ms(300);                                       # and has tried to show the last one
+    tw_attaches = 0;
+    while (tw_attaches < SETU_OLD_MAX) { if (tw_take(c, 20000) == 0) { break; } }
+    assert_eq(tw_w, 640 + 32 * 8, "32 of them were shown, in order");
+    assert_eq(tw_wait_size(c, 640 + 48 * 8, 384, 1000), 1, "the last size arrives");
+    assert_eq(tw_attaches, 33, "right after them: the sizes between were refused, not late");
+    assert_eq(tw_wait_cells(24, 128, 4000), 1, "and the program in it has the last size");
+
+    test_group("closing the window ends the terminal");
+    setu_send(c, setu_close(1));
+    assert_eq(tw_reap(pid), 0, "it exits, cleanly");
+    sys_close(c);
+    sys_close(sfd);
+    sys_close(tw_reports);
+    sys_unlinkat(SETU_AT_FDCWD, &tw_path, 0);
+    return assert_summary();
+}
+#endif
+
+fn tw_main(): i64 {
+    alloc_init();
+    args_init();
+    #ifdef CYRIUS_TARGET_LINUX
+    if (argc() > 1) { return puka_terminal(PUKA_ROWS, PUKA_COLS, 0) & 1; }
+    if (streq(argv(0), TW_SELF) == 1) { return tw_shell(); }
+    return tw_compositor();
+    #endif
+    #ifndef CYRIUS_TARGET_LINUX
+    skip("agnos places a client on a channel, not on a socket");
+    assert(1, "skipped: non-linux target");
+    return assert_summary();
+    #endif
+    return 0;
+}
+
+fn tw_entry(): i64 { var rc = tw_main(); syscall(SYS_EXIT, rc); return 0; }
+tw_entry();

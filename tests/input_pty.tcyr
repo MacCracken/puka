@@ -76,7 +76,7 @@ fn main() {
     #endif
 
     #ifndef CYRIUS_TARGET_LINUX
-    skip("pty backend is Linux-only (agnos input/pty is M5)");
+    skip("this test starts a Linux program");
     assert(1, "skipped: non-linux target");
     #endif
 

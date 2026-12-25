@@ -7,8 +7,9 @@ standards. Read the genesis repo's
 [`CLAUDE.md`](https://github.com/MacCracken/agnosticos/blob/main/CLAUDE.md)
 and this repo's [`CLAUDE.md`](CLAUDE.md) before starting.
 
-> **Status: design phase.** The scaffold builds; the VT engine is the next
-> milestone. See [`docs/development/roadmap.md`](docs/development/roadmap.md).
+> **Status: pre-1.0.** What works today is in
+> [`docs/development/state.md`](docs/development/state.md), what comes next in
+> [`docs/development/roadmap.md`](docs/development/roadmap.md).
 
 ## Build and test
 

@@ -1,6 +1,6 @@
 # puka — Architecture Overview
 
-> **Last Updated**: 2026-11-08 (0.7.3)
+> **Last Updated**: 2026-12-24 (0.7.4)
 >
 > System-level module map and data flow. For *why* a decision was made, see
 > [`../adr/`](../adr/). For non-obvious code invariants, see the numbered notes
@@ -94,21 +94,21 @@ Two invariants hold this together:
 | `platform/gpu/gpu.cyr` | the `pgpu_*` seam over mabda's native AMD backend; in no entry point yet |
 | `main.cyr` | the release binary: the terminal over setu, falling back to the demo |
 | `programs/puka_term.cyr` | the Wayland terminal loop |
-| `render/fbdev.cyr`, `input/evdev.cyr` device layer, `programs/puka_session.cyr` | superseded console edges, retired at 0.7.4 |
+| `render/fbdev.cyr`, `input/evdev.cyr` device layer, `programs/puka_session.cyr` | superseded console edges, retired at 0.7.5 |
 
 ## Platform split
 
-Cyrius targets **Linux + agnos** (+ rv64 / bare-metal), not macOS. The core
-(`parser` / `unicode` / `grid` / `terminal`) is platform-agnostic and headless.
-Only the **edges** are platform-specific:
+puka runs on **Linux and agnos**. The core (`parser` / `unicode` / `grid` / `terminal`)
+is platform-agnostic and headless. Only the **edges** are platform-specific:
 
-- **PTY**: a Linux pty pair, or an agnos channel in PTY mode with `line_discipline.cyr` on top.
+- **PTY**: a Linux pty pair, or an agnos channel in PTY mode with `line_discipline.cyr` on top. Both carry the window size.
 - **Window / surface** (the `win_*` seam): setu to aethersafha on Linux and agnos, the v1.0 target ([ADR-0005](../adr/0005-v1-ships-on-setu-with-gpu-cells.md)), or a sovereign Wayland client as a second backend on Linux.
 - **Input**: key events from the compositor, setu or `wl_keyboard`, both feeding the same `evdev__keymap` → `input_encode` bridge.
 - **GPU render** (0.9.x): `mabda`'s native AMD backend (sovereign, no FFI), on Linux. On agnos its ioctl path fails closed, so agnos renders on the CPU.
 
-A **macOS / X11 / Windows backend** is a future `win_*` implementation (macOS needs a
-Cyrius Darwin/Mach-O backend, cyrius-side; see [CLAUDE.md § Platform reality](../../CLAUDE.md)).
+A **macOS / X11 / Windows backend** is a future `win_*` implementation. Cyrius builds macOS programs, and
+the engine compiles for macOS. What is missing there is a way to open a window, which the stdlib does not
+have, and a PTY (see [CLAUDE.md § Platform reality](../../CLAUDE.md)).
 
 ## Own-the-stack dependencies
 
@@ -116,7 +116,7 @@ Per first-party standards, puka depends on AGNOS crates rather than rolling its 
 
 | Need | Crate | When |
 |---|---|---|
-| Bitmap console glyphs (CP437) | `kashi` | wired |
+| Bitmap console glyphs (CP437, with dashes, quotes, arrows and marks) | `kashi` | wired |
 | Scalable / vector glyphs | `rekha` + `sadish` | post-v1.0 |
 | GPU rendering | `mabda` (native AMD backend; `wgpu` FFI forbidden) | 0.9.x |
 | Errors / structured logging | `sakshi` | as needed |

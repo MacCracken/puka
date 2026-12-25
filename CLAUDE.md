@@ -12,7 +12,7 @@
 terminal emulator. You open a puka into the machine.
 
 - **Type**: Binary (terminal emulator) — with a VT engine that extracts to a library later (see ADR-0002)
-- **License**: GPL-3.0-only
+- **License**: AGPL-3.0-only
 - **Language**: Cyrius (toolchain pinned in `cyrius.cyml [package].cyrius`)
 - **Version**: `VERSION` at the project root is the source of truth — do not inline the number here
 - **Genesis repo**: [agnosticos](https://github.com/MacCracken/agnosticos)
@@ -42,12 +42,13 @@ out to an existing terminal, do not vendor anyone's source.
 
 ## Platform reality
 
-Cyrius emits **Linux + agnos** (+ rv64 / bare-metal), **not** macOS/Mach-O.
-"Cross-platform" therefore means: dev/test on Linux (the dev host), and native
-on the **AGNOS framebuffer** (`blit`#39 — the DOOM/tracker proof-app path, no
-compositor needed). The platform-agnostic core (parser + grid) is headless and
-unit-testable regardless of backend. A **macOS backend requires a Cyrius Darwin
-backend** — that is cyrius-side work and **out of scope for this repo**.
+puka runs on **Linux + agnos**. "Cross-platform" therefore means: dev/test on
+Linux (the dev host), and native on AGNOS, as a window in the aethersafha
+compositor over setu (ADR-0005). The platform-agnostic core (parser + grid) is
+headless and unit-testable regardless of backend. Cyrius builds **macOS** programs
+too, and the core compiles for macOS. A backend there still needs a way to open a
+window, which the Cyrius stdlib does not have, and a PTY in `src/pty.cyr`. It is
+**out of scope for v1.0**.
 
 ## Current State
 

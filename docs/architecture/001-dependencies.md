@@ -37,7 +37,7 @@ Declare it again when an entry point includes the GPU seam, on a current tag, co
   cyrius 6.6.20 every call binds to the last definition, so include order decides which one the
   terminal gets, and the build only warns (`duplicate fn`). No program includes both today.
 - **Stdlib leaves.** mabda's `dist/mabda.deps` decides which ones come back into `[deps] stdlib`; at
-  4.2.0 it lists `mmap` and `sakshi` beyond puka's own set.
+  4.5.5 it lists `mmap` and `sakshi` beyond puka's own set.
 
 ## An undeclared `lib/` include resolves from the toolchain
 
@@ -45,17 +45,18 @@ When `include "lib/X.cyr"` finds no `lib/X.cyr` in the project, cycc opens
 `~/.cyrius/versions/<its own version>/lib/X.cyr` instead (the fallback in cyrius
 `src/frontend/lex.cyr`). A program can therefore reach a stdlib module, or a bundle the toolchain
 ships, that the manifest never declares. It gets it at the toolchain's version, not at a tag puka
-chose, and without a `cyrius.lock` hash. The GPU probes rely on this for mabda (4.2.0 at cyrius
-6.7.18), sakshi and mmap. It is acceptable for developer probes that CI does not build; anything an
-entry point includes should be declared instead.
+chose, and without a `cyrius.lock` hash. The GPU probes rely on this for mabda (4.5.4 at cyrius
+6.7.24) and sakshi; `mmap` is in `lib/` since that pin, because the stdlib's own modules bring it. It
+is acceptable for developer probes that CI does not build; anything an entry point includes should be
+declared instead.
 
-## Toolchain floor: cyrius 6.5.8
+## Toolchain floor: cyrius 6.7.22
 
 The agnos PTY backend in `src/pty.cyr` uses the `#97` channel-band wrappers (`sys_chan_mint`,
 `sys_chan_send`, `sys_chan_recv`, `sys_chan_close`) and the `CH_E_*` result codes, which landed in
-cyrius 6.5.8. Below it the `--agnos` build fails with `undefined variable 'CH_E_PEERGONE'`, which
-reads like a puka bug and is a toolchain floor. The pin sits far above it; the floor matters only
-if the pin is ever lowered.
+cyrius 6.5.8, and the window size (`sys_chan_winsz_set`), which landed in 6.7.22. Below that the
+`--agnos` build fails with `undefined function 'sys_chan_winsz_set'`, which reads like a puka bug and
+is a toolchain floor. It matters only if the pin is ever lowered.
 
 ## What goes through dhancha, and what does not
 
@@ -71,7 +72,8 @@ if the pin is ever lowered.
 
 Because puka calls setu directly it declares setu itself, and puka's `[deps.setu]` tag is the one
 that resolves: it overrides the setu tag dhancha declares. kashi works the same way. From dhancha
-0.10.5 kashi cannot go below 1.1.0, because dhancha's CP437 map calls it.
+0.10.5 kashi cannot go below 1.1.0, because dhancha's text path calls its Unicode lookup, and from
+0.13.0 setu cannot go below 0.8.12.
 
 sadish, rupa and rekha are not declared by puka; they arrive through dhancha at the tags dhancha
 declares, and puka calls none of them.
@@ -105,8 +107,8 @@ Those deps belong to the app half, so setu and dhancha, which brings the rest, a
 and both binaries byte-identical. `--no-default-features` leaves the verify with kashi alone, which is
 the engine's real dependency set, and it proves `syscalls`, `alloc`, `string` and `io`.
 
-A plain `--check` reads the bundle as stale, and that is expected. cyrius 6.7.9 and 6.7.18 hide the
-leaves the same way (checked 2026-11-06), so this stays until cyrius changes the verify.
+A plain `--check` reads the bundle as stale, and that is expected. cyrius 6.7.9, 6.7.18 and 6.7.24 hide the
+leaves the same way (last checked 2026-12-24), so this stays until cyrius changes the verify.
 
 ### CI checks the bundle two ways
 
