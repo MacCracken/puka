@@ -1,22 +1,21 @@
 # puka — terminal emulator entry point.
 #
-# The release binary: a shell on a PTY in a setu window. With no compositor, or with --demo, it
-# drives a canned byte stream through the pipe and prints the rendered grid instead.
+# The release binary: a shell on a PTY in a window, on aethersafha or on a Wayland desktop. With neither, or with
+# --demo, it drives a canned byte stream through the pipe and prints the rendered grid instead.
 
 include "src/parser.cyr"
 include "src/grid.cyr"
 include "src/unicode.cyr"
 include "src/terminal.cyr"
 include "src/input.cyr"
-include "src/input/evdev.cyr"
 include "src/input/keymap.cyr"
 include "src/line_discipline.cyr"
 include "src/render/pixfmt.cyr"
 include "src/render/atlas.cyr"
 include "src/render/fb.cyr"
-include "src/platform/setu/window_setu.cyr"
 include "src/ui.cyr"                        # the dhancha widget tree the window is built from (M7-D)
 include "src/pty.cyr"
+include "src/window.cyr"
 
 var demo_buf[256];
 
@@ -30,9 +29,8 @@ fn puka__say_num(v): i64 {
     if (v == 0) { return puka__say("0", 1); }
     # ⚠ STACK, NOT `alloc` — these were two `alloc(24)` calls, so every number printed leaked 48 B
     # for the life of the process. Not a cold path: the resize branch calls this SIX times per
-    # compositor configure, and a window drag configures continuously. Same rule the `puka_szpx`
-    # comment below states and this function was breaking. A function-local `var d[24]` is 24 BYTES
-    # (genesis CLAUDE.md) — enough for any i64 in decimal.
+    # compositor configure, and a window drag configures continuously. A function-local `var d[24]` is 24
+    # BYTES (genesis CLAUDE.md) — enough for any i64 in decimal.
     var d[24];
     var n = 0;
     while (v > 0) { store8(&d + n, 48 + v % 10); v = v / 10; n = n + 1; }
@@ -47,19 +45,8 @@ fn puka__say_num(v): i64 {
 # in the serial log rather than inside the terminal window.
 var puka_line_marked = 0;
 
-# kashi's built-in VGA cell is 8x16; the grid is the classic 80x24. PUKA_FRAMES = 0 means run until
-# the child exits — a positive value bounds the loop for harnesses that must not hang.
-var puka_pres_fail = 0;   # bounded count of reported present failures
-var puka_szpx = 0;      # alloc(16) scratch for win_size_px; see puka_terminal
-# ⛔ THE SAME RULE `puka_szpx` EXISTS FOR, APPLIED TO THE KEY PATH. The event loop allocated its key
-# scratch (`alloc(32)` twice) INSIDE the loop body, so every keystroke leaked 64 B permanently —
-# `alloc` has no free. A day in a shell is tens of thousands of keys. Module-global scratch, minted
-# once in `puka_terminal`, is the idiom this file already chose for exactly this reason 130 lines
-# below; these two call sites simply predated it.
-var puka_kev = 0;       # alloc(32) scratch: [evdev keycode, value, mods] from win_next_key
-var puka_kbytes = 0;    # alloc(32) scratch: the encoded child bytes from input_from_keycode
-var PUKA_CELL_W = 8;
-var PUKA_CELL_H = 16;
+# The grid is the classic 80x24, where the desktop leaves the size to us. PUKA_FRAMES = 0 means run until the child
+# exits — a positive value bounds the loop for harnesses that must not hang.
 var PUKA_ROWS   = 24;
 var PUKA_COLS   = 80;
 var PUKA_FRAMES = 0;
@@ -166,226 +153,138 @@ fn puka_input_deliver(kb, kn): i64 {
     return kn;
 }
 
-# Present the painted frame into `dst`, the backend's buffer. `f` is the frame number, for reporting.
-fn puka__present(dst, f): i64 {
-    # ⭐⭐ THROUGH THE WIDGET TREE (M7-D). This was a direct `pix_blit_region` from the grid
-    # buffer into the present buffer — puka drawing its entire window by hand. It is now a
-    # dhancha render whose CANVAS leaf performs that same blit, so the window has a widget
-    # tree and the grid keeps its dirty-row renderer untouched.
-    # ⛔ NOT AN EXTRA COPY: `dh_surface_wrap` (dhancha 0.9.9) points a sadish surface header
-    # AT `dst`, so the tree draws into the present buffer directly. Rendering into a
-    # toolkit-owned surface and copying it here would have added a second full-frame copy
-    # per keystroke and made adopting the toolkit a measurable regression.
-    # ⚠ It also fixes an alpha defect this path always had: `pix_blit_region` packs
-    # `(r<<16)|(g<<8)|b` and leaves byte 3 at ZERO, which under agnos's `#92` op 0x01
-    # premultiplied blend renders the terminal as an additive over-bright ghost rather than
-    # as opaque text. `dh_canvas_blit_rgb24` sets it to 255.
-    # ⚠ THE STRIDE IS THE SURFACE'S, NOT THE FRAMEBUFFER'S. `dst` is the backend's present
-    # buffer and its row pitch is the surface width; `fb_width()` is the GRID's pixel extent.
-    # The two are equal at open by construction and stayed equal only because nothing ever
-    # resized. They diverge the moment the grid clamps at GRID_MAX (480 cols = 3840 px), and
-    # a width written at one pitch and read at another SKEWS the frame diagonally rather
-    # than leaving a gap — a failure that looks like a renderer bug, not a stride bug.
-    win_size_px(0, puka_szpx);
-    var surf_w = load64(puka_szpx);
-    if (surf_w < fb_width()) { surf_w = fb_width(); }
-    puka_ui_present(dst, fb_width(), fb_height(), surf_w);
-    var prc = win_present_commit(0, 0, 0, fb_width(), fb_height());
-    if (f == 0) {
-        if (prc == 0) { puka__say("puka: first present ok\n", 23); }
-        else { puka__say("puka: first present REFUSED\n", 28); }
-    }
-    # ⛔ A PRESENT THAT FAILS AFTER FRAME 0 WAS SILENT. Only frame 0 was reported, so a
-    # surface that stopped reaching the compositor — which is exactly what a resize risks,
-    # since setu RECREATES the `#86` slot at the new byte count — looked identical to a
-    # surface that was arriving fine. Bounded so a persistent failure cannot flood a console
-    # three procs share.
-    if (prc != 0) {
-        if (puka_pres_fail < 8) {
-            puka_pres_fail = puka_pres_fail + 1;
-            puka__say("puka: present REFUSED, rc ", 26); puka__say_num(0 - prc);
-            puka__say(" at ", 4); puka__say_num(fb_width()); puka__say("x", 1);
-            puka__say_num(fb_height()); puka__say("\n", 1);
+# Everything the desktop has said: 1 to go on, 0 when the window is closed or the desktop is gone.
+fn puka_events(win, bytes): i64 {
+    var ev[72];
+    loop {
+        var r = cyl_next(win, &ev);
+        if (r == 0) { return 1; }
+        if (r < 0) { puka__say("puka: the desktop is gone -- exiting\n", 37); return 0; }
+        var kind = cyl_event_kind(&ev);
+        # ⛔⛔ LEAVE THE LOOP, so that pty_close and cyl_close below run: that teardown, and the process exit after it,
+        # is what releases the `#97` channel end and the `#86` GPU-visible shm slot back to the kernel. On the
+        # 2026-08-08 iron burn a terminal whose window was closed ran on, holding one of only 16 such slots for the
+        # rest of the boot.
+        if (kind == CYL_EV_CLOSE) { puka__say("puka: compositor closed the window -- exiting\n", 46); return 0; }
+        if (kind == CYL_EV_RESIZE) {
+            if (puka_win_resize(win) == 0) {
+                puka__say("puka: resized by the compositor -- grid ", 40);
+                puka__say_num(grid_get_cols()); puka__say("x", 1);
+                puka__say_num(grid_get_rows()); puka__say(" cells, ", 8);
+                puka__say_num(fb_width()); puka__say("x", 1);
+                puka__say_num(fb_height()); puka__say(" px\n", 4);
+            }
+        }
+        if (kind == CYL_EV_WHEEL) { puka_win_wheel(cyl_event_value(&ev)); }
+        if (kind == CYL_EV_KEY) {
+            # ⭐ ONE LINE PER PRESS, ON PURPOSE — this is a COUNT. `puka-terminal-test.py` compares it with the number of
+            # keys it typed, so a run that loses keystrokes says so instead of looking like a line-discipline failure.
+            if (puka_win_key(&ev, bytes) == 1) {
+                if (cyl_event_value(&ev) == 1) { puka__say("puka: key received\n", 19); }
+            }
         }
     }
     return 0;
 }
 
-# ⭐⭐ THE TERMINAL. Window + PTY + engine + renderer, wired end to end — a real shell hosted in a
-# composited window. This is what M1's demo was a placeholder for, and on agnos it is the remaining
-# half of ipc bite 9 ("a live agnsh prompt in a composited window").
-#
-# The loop is deliberately small, because every hard part already lives behind a seam:
-#   pty_pump   -> reads the child and feeds term_feed  (src/pty.cyr; on agnos, the #97 channel band)
-#   fb_render  -> paints the cell grid into an RGB buffer
-#   pix_blit   -> RGB -> the backend's XRGB8888 present buffer
-#   win_*      -> setu (src/platform/setu/window_setu.cyr)
+# Wait until the desktop or the program in the terminal has something to say, or cylander has something due.
+# ⚠ On agnos pty_pump waits, between its looks at the channel.
+fn puka_wait(win): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    var p[16];                                    # two struct pollfd { int fd; short events, revents; }
+    store32(&p, cyl_fd(win));
+    store32(&p + 4, 1);                           # POLLIN
+    store32(&p + 8, pty_master);
+    store32(&p + 12, 1);
+    syscall(SYS_POLL, &p, 2, cyl_due(win));
+    #endif
+    return 0;
+}
+
+# 1 once the shell itself has ended, also when a program it left behind still holds the terminal.
+fn puka_shell_ended(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    if (pty_child_pid > 0) {
+        var st[8];
+        if (sys_waitpid(pty_child_pid, &st, 1) == pty_child_pid) { pty_child_pid = 0; return 1; }     # WNOHANG
+    }
+    #endif
+    return pty_child_gone();
+}
+
+# ⭐⭐ THE TERMINAL. Window + PTY + engine + renderer, wired end to end. The loop is small, because every hard part lives
+# behind a seam:
+#   pty_pump       -> reads the child and feeds term_feed  (src/pty.cyr; on agnos, the #97 channel band)
+#   puka_win_paint -> paints the rows that changed into the window  (src/window.cyr, over cylander)
+#   puka_events    -> keys to the child, a new size to the grid
 #
 # Returns 0 on a clean exit, or -1 when no window/PTY is available so the caller can fall back.
 fn puka_terminal(rows, cols, frames): i64 {
-    term_init(rows, cols);
-    if (fb_init(PUKA_CELL_W, PUKA_CELL_H) < 0) {
-        puka__say("puka: framebuffer alloc FAILED\n", 31);
+    # ⚠ SAY WHICH STEP FAILED. The failures below look identical from outside — a blank window, or no window at all —
+    # and on agnos three processes share one console, so a numeric code printed here lands mid-line inside another
+    # proc's output. Distinct ASCII lines survive interleaving.
+    var win = puka_win_open(rows, cols);
+    if (win == 0) {
+        puka__say("puka: no display -- ", 20);
+        puka__say(cyl_error_text(), strlen(cyl_error_text()));
+        puka__say(" (falling back to the demo)\n", 28);
         return 0 - 1;
     }
+    term_init(puka_win_rows(win), puka_win_cols(win));
+    if (fb_init(PUKA_CELL_W, PUKA_CELL_H) < 0) {
+        puka__say("puka: framebuffer alloc FAILED\n", 31);
+        cyl_close(win); return 0 - 1;
+    }
     ld_init();
-    # ⚠ SAY WHICH STEP FAILED. All three failures below look identical from outside — a blank window,
-    # or no window at all — and on agnos three processes share one console, so a numeric code printed
-    # here lands mid-line inside another proc's output. Distinct ASCII lines survive interleaving.
-    if (win_open("puka", 4, cols, rows, PUKA_CELL_W, PUKA_CELL_H, 0) == 0) {
-        puka__say("puka: no display -- win_open failed (falling back to the demo)\n", 63);
-        return 0 - 1;
+    # One buffer for the bytes of a key, minted once: `alloc` has no free, and a day in a shell is tens of thousands of
+    # keys.
+    var bytes = alloc(32);
+    if (bytes == 0) {
+        puka__say("puka: key-scratch alloc FAILED\n", 31);
+        cyl_close(win); return 0 - 1;
     }
     if (pty_open() < 0) {
         puka__say("puka: no pty -- pty_open failed\n", 32);
-        win_close(0); return 0 - 1;
+        cyl_close(win); return 0 - 1;
     }
+    var shell = puka__shell();
+    #ifdef CYRIUS_TARGET_LINUX
+    # The user's own desktop: a login shell, so that .zprofile or .profile is read as well.
+    if (cyl_on(win) == CYL_WAYLAND) { pty_login_argv0 = pty_login_name(shell); }
+    #endif
     # ⚠ Spawned with NO argv. `pty_spawn` refuses arg1/arg2 on agnos rather than dropping them
     # silently, because `spawn_path #43` takes a path and not an argv vector — a shell that quietly
     # ignored its flags would be worse than one that refuses to start.
-    if (pty_spawn(puka__shell(), 0, 0, rows, cols) < 0) {
+    if (pty_spawn(shell, 0, 0, grid_get_rows(), grid_get_cols()) < 0) {
         puka__say("puka: shell would not spawn\n", 28);
-        pty_close(); win_close(0); return 0 - 1;
+        pty_close(); cyl_close(win); return 0 - 1;
     }
-    puka__say("puka: terminal up -- 80x24, shell on a pty\n", 43);
-
-    # Scratch for `win_size_px` (out16: [+0] = surface width, [+8] = height). Allocated ONCE — the
-    # loop reads it every frame and `alloc` has no free, so a per-frame allocation would leak 16 B
-    # per present for the life of the terminal.
-    puka_szpx = alloc(16);
-    if (puka_szpx == 0) {
-        puka__say("puka: size-scratch alloc FAILED\n", 32);
-        pty_close(); win_close(0); return 0 - 1;
-    }
-    # Key scratch, minted once for the same reason — and CHECKED, which the in-loop versions were not:
-    # a failed `alloc` returned 0 and `win_next_key(0, 0)` would have stored through a null pointer.
-    puka_kev = alloc(32);
-    puka_kbytes = alloc(32);
-    if (puka_kev == 0) {
-        puka__say("puka: key-scratch alloc FAILED\n", 31);
-        pty_close(); win_close(0); return 0 - 1;
-    }
-    if (puka_kbytes == 0) {
-        puka__say("puka: key-scratch alloc FAILED\n", 31);
-        pty_close(); win_close(0); return 0 - 1;
-    }
+    puka__say("puka: terminal up -- ", 21);
+    puka__say_num(grid_get_cols()); puka__say("x", 1); puka__say_num(grid_get_rows());
+    puka__say(", shell on a pty\n", 17);
 
     var f = 0;
     var live = 1;
     while (live == 1) {
         # ⚠ A SMALL IDLE BUDGET, NOT A BLOCKING READ. `pty_pump` returns once the child has been
-        # quiet for `max_idle` rounds, so a silent shell costs one cheap poll per frame instead of
-        # stalling the frame loop — the same "the batch IS the poll" shape the channel band is built
-        # around (agnos planning/ipc.md §9.4).
+        # quiet for `max_idle` rounds, so output that comes in pieces is painted at once and not piece by piece.
         pty_pump(2);
-        # The shell exited. The process is about to, so nothing is left to reap.
-        if (pty_child_gone() == 1) {
+        if (puka_shell_ended() == 1) {
             puka__say("puka: the shell exited\n", 23);
             live = 0;
         }
-
-        var painted = fb_render();
-        var dst = win_present_begin(0);
-        # An idle frame has nothing to show: presenting it re-shipped the whole surface every pass.
-        # Frame 0 always goes, so the window exists before the shell has printed anything.
-        if (dst == 0) { if (f == 0) { puka__say("puka: no present buffer\n", 24); } }
-        elif (painted > 0 || f == 0) { puka__present(dst, f); }
-        # A frame the compositor could not take goes again as it stands: nothing is repainted, so without
-        # this a quiet shell would leave the window at its old size after a resize was refused.
-        elif (win_present_owed(0) == 1) { win_present_commit(0, 0, 0, fb_width(), fb_height()); }
-
-        # ⭐ INPUT: compositor -> engine -> child. `win_poll_events` latches one key per frame and
-        # `win_next_key` hands it over as [evdev keycode, value, mods] — the SAME shape the Wayland
-        # backend produces, so `input_from_keycode` (the shared keycode->child-bytes bridge) does the
-        # encoding for both. That is why arrows and named keys come out as proper CSI sequences here
-        # instead of a hand-rolled byte: the encode discipline already existed and is not duplicated.
-        # ⚠ CALLED ONCE, RESULT CAPTURED. `win_poll_events` CONSUMES a message per call, so testing its
-        # return value twice would drop every other event — which is why this is a variable and not two
-        # calls.
-        var wev = win_poll_events(0);
-        # ⛔⛔ THE COMPOSITOR CLOSED OUR WINDOW (setu `SETU_CLOSE`, or a dead wayland connection). Leave
-        # the loop so `pty_close` + `win_close` below run: that teardown, and the process exit after it,
-        # is what releases the `#97` channel end and the `#86` GPU-visible shm slot back to the kernel.
-        # ⚠ Until this landed, aethersafha's F4 removed the window and told nobody, so puka kept running
-        # forever — on the 2026-08-08 iron burn the terminal was left orphaned ALIVE holding one of only
-        # 16 system-wide shm slots for the rest of the boot. "Not closing properly", exactly as reported.
-        # ⚠ TESTED AS A BIT, NOT FOR EQUALITY. `WIN_EV_*` are powers of two and the wayland backend ORs
-        # them together (src/platform/window.cyr:100-108), so `CLOSE | FRAME` is a value this can really
-        # carry. The setu backend returns one event at a time, so equality happens to work there — which
-        # is exactly the kind of accident that holds until the other backend is used.
-        if ((wev & WIN_EV_CLOSE) != 0) {
-            puka__say("puka: compositor closed the window -- exiting\n", 46);
-            live = 0;
-        }
-        # ⭐⭐ THE COMPOSITOR ASKED US TO RESIZE. Maximize/fullscreen changes the WINDOW; the surface
-        # is ours and only we can grow it, so until we adopt the ask and re-attach, aethersafha
-        # clamps its blit to the buffer we last gave it. That is the 2026-08-19 iron report:
-        # "fullscreen of puka expands the window but not the terminal display itself."
-        # ⛔ `WIN_EV_RESIZE` and `win_resize_apply` have existed in the platform ABI the whole time —
-        # the wayland backend even raises the event — and NOTHING in this loop consumed either, so
-        # neither backend ever reflowed. The setu backend additionally stubbed `win_resize_apply` to
-        # `return 0`. Three layers of a contract present with no consumer.
-        # ⚠ ORDER MATTERS: adopt the pixels first (win_resize_apply), then derive rows/cols from the
-        # ADOPTED size — the backend floors it to whole cells, so deriving from the raw ask would
-        # compute a grid the surface cannot hold.
-        if ((wev & WIN_EV_RESIZE) != 0) {
-            if (win_resize_apply(0) == 0) {
-                win_size_px(0, puka_szpx);
-                var nw = load64(puka_szpx);
-                var nh = load64(puka_szpx + 8);
-                var ncols = nw / PUKA_CELL_W;
-                var nrows = nh / PUKA_CELL_H;
-                if (ncols > 0) { if (nrows > 0) {
-                        # `term_resize` -> `grid_resize` clamps to GRID_MAX_* and marks every row dirty,
-                        # so the next `fb_render` repaints the whole frame; `fb_resize` then refits the
-                        # pixel buffer to the grid's new extent.
-                        term_resize(nrows, ncols);
-                        if (fb_resize() < 0) { puka__say("puka: fb refit FAILED after resize\n", 35); }
-                        # The sizes are the grid's, because `term_resize` may have clamped what was asked for.
-                        pty_set_winsize(pty_master, grid_get_rows(), grid_get_cols());
-                        puka__say("puka: resized by the compositor -- grid ", 40);
-                        puka__say_num(grid_get_cols()); puka__say("x", 1);
-                        puka__say_num(grid_get_rows()); puka__say(" cells, ", 8);
-                        puka__say_num(fb_width()); puka__say("x", 1);
-                        puka__say_num(fb_height()); puka__say(" px\n", 4);
-                    } }
-            }
-        }
-        # ⭐ THE WHEEL SCROLLS THE SCROLLBACK. `grid_scroll_view` and the whole viewport ring have
-        # existed since the scrollback bite and NOTHING in this loop moved them — `programs/puka_term.cyr`
-        # wired PageUp/PageDown on the Wayland path, and this terminal, the one that runs on agnos, had
-        # no way to reach history at all. setu 0.8.8's kind 12 is what makes the wheel available.
-        # ⚠ Bit-tested, like CLOSE and RESIZE — see the note above for why equality is the fragile form.
-        if ((wev & WIN_EV_SCROLL) != 0) {
-            var sd = win_next_scroll(0);
-            if (sd != 0) { grid_scroll_view(sd); }
-        }
-        if ((wev & WIN_EV_KEY) != 0) {
-            if (win_next_key(0, puka_kev) == 1) {
-                # ⭐ TYPING SNAPS TO THE LIVE BOTTOM. `grid_view_reset` was written for exactly this
-                # ("on user input", grid.cyr) and had no caller on this path; without it a user who
-                # scrolled up would type into a screen that never came back to the prompt.
-                if (grid_view_off_get() != 0) { grid_view_reset(); }
-                # ⭐ ONE LINE PER KEY, ON PURPOSE — this is a COUNT, not a first-occurrence latch.
-                # `puka-terminal-test.py` counts these against the number it typed, so a run that loses
-                # keystrokes says so instead of looking like a line-discipline failure. The two have
-                # different causes in different layers: keys are produced by the xHCI HID ring and are
-                # only drained inside `kbscan #42`'s bounded sti window (agnos
-                # `kernel/core/syscall.cyr:8746-8757`), so a slow compositor frame can miss one.
-                # Measured: 1 run in 3 lost several keys INCLUDING Enter, which presents as "the shell
-                # never answered" while every byte that did arrive was handled correctly.
-                puka__say("puka: key received\n", 19);
-                var kn = input_from_keycode(load64(puka_kev), load64(puka_kev + 16), puka_kbytes);
-                if (kn > 0) { puka_input_deliver(puka_kbytes, kn); }
-            }
-        }
-
+        var before = puka_shown;
+        if (puka_win_paint(win) < 0) { puka__say("puka: present REFUSED\n", 22); }
+        elif (before == 0) { if (puka_shown == 1) { puka__say("puka: first present ok\n", 23); } }
+        if (live == 1) { live = puka_events(win, bytes); }
         f = f + 1;
         if (frames > 0) { if (f >= frames) { live = 0; } }
+        # What changed since the paint is painted at once, unless the desktop still has both buffers.
+        if (live == 1) { if (grid_any_dirty() == 0 || cyl_pixels(win) == 0) { puka_wait(win); } }
     }
 
     pty_close();
-    win_close(0);
+    cyl_close(win);
     return 0;
 }
 

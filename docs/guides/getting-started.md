@@ -1,25 +1,21 @@
 # Getting started with puka
 
-puka is a terminal: a window in the aethersafha compositor hosting your shell, with a second
-backend for Wayland compositors (Hyprland/wlroots). This guide gets you building, running, and
+puka is a terminal: a window hosting your shell, in the aethersafha compositor or on a Wayland
+desktop (tried on Hyprland). This guide gets you building, running, and
 contributing. Live status lives in [`../development/state.md`](../development/state.md); the plan in
 [`../development/roadmap.md`](../development/roadmap.md).
 
 ## Build + run
 
 ```sh
-cyrius deps                                          # resolve deps (kashi, setu, dhancha)
+cyrius deps                                          # resolve the deps
 cyrius build src/main.cyr build/puka                 # the release binary
-./build/puka                                         # a window in aethersafha, hosting $SHELL
-
-cyrius build programs/puka_term.cyr build/puka_term  # the Wayland terminal
-WAYLAND_DISPLAY=wayland-1 ./build/puka_term          # a window in a Wayland compositor
+./build/puka                                         # a window hosting $SHELL
 ```
 
-`$SETU_SOCKET` overrides where `puka` looks for aethersafha. With no compositor there, or with
-`--demo`, it drives a *canned* byte stream through the pipeline and prints the grid — handy for
-engine work. For `puka_term`, set `WAYLAND_DISPLAY` to your compositor's socket
-(`ls $XDG_RUNTIME_DIR/wayland-*`).
+On Linux the window opens on Wayland (`$WAYLAND_DISPLAY`), or in aethersafha where `$SETU_SOCKET` names its
+socket. With neither, or with `--demo`, puka drives a *canned* byte stream through the pipeline and prints the
+grid — handy for engine work.
 
 > **⚠ Never write to `/dev/fb0`** — on a dev box it is the live Hyprland desktop
 > framebuffer. puka draws into a buffer the compositor reads; it never touches `/dev/fb0`.
@@ -30,12 +26,11 @@ engine work. For `puka_term`, set `WAYLAND_DISPLAY` to your compositor's socket
 cyrius test          # [build].test + every tests/*.tcyr; counts are in ../development/state.md
 ```
 
-The setu backend, and the release binary's loop over it, are tested through a real socket against a
-compositor inside the test. The Wayland backend is tested without a compositor: its wire parser, the
-resize arithmetic, the send path and the shared pixel buffer. Opening a Wayland window, presenting into
-it and typing in it need a real compositor. So does seeing what either backend draws, and the GPU path
-needs an AMD GPU. None of these are in the suite: run `./build/puka`, `./build/puka_term` and
-`programs/gpu_win_probe.cyr` for them.
+The window, and the release binary's loop over it, are tested through a real setu socket against a
+compositor inside the test. cylander tests the Wayland half, against desktops of its own. Seeing what puka
+draws needs a real desktop: run `./build/puka` on one, or on a headless Hyprland (thoth's
+`scripts/gui-live.sh` starts one from an SSH session). The GPU path needs an AMD GPU:
+`programs/gpu_win_probe.cyr`.
 
 ## Layout
 
@@ -44,11 +39,11 @@ The engine is modular; each `src/*.cyr` `include`s nothing, and the consuming pr
 
 - `src/parser.cyr` · `grid.cyr` · `unicode.cyr` · `terminal.cyr` — the headless VT engine (parser → grid → terminal semantics). Pure, fully unit-testable.
 - `src/render/fb.cyr` — grid → RGB pixels (CPU renderer); `pixfmt.cyr` packs to XRGB8888.
-- `src/platform/setu/window_setu.cyr` — the `win_*` window seam over setu, which the release binary uses; `src/platform/window.cyr` and `src/platform/wayland/*` — the same seam over the sovereign Wayland client.
+- `src/window.cyr` — puka's side of cylander's window: sizes in cells, the rows that changed, keys, the wheel. `src/ui.cyr` — the dhancha tree the grid is drawn through.
 - `src/platform/gpu/gpu.cyr` — the `pgpu_*` GPU seam over mabda; `src/render/atlas.cyr` — the kashi glyph atlas.
 - `src/pty.cyr` — PTY + `$SHELL` spawn; `src/input.cyr` + `src/input/keymap.cyr` — keyboard → escape bytes.
-- `programs/puka_term.cyr` — the Wayland terminal. `programs/{pty,fb,input}_demo.cyr`, `gpu_probe.cyr`, `gpu_win_probe.cyr` — verification programs.
-- `src/main.cyr` — the release binary: the terminal over setu, falling back to the demo. Programs end with a **bare `_entry();`** (never `var r = main();`), exiting via `SYS_EXIT` — see CLAUDE.md § Key Principles.
+- `programs/{pty,fb,input}_demo.cyr`, `gpu_probe.cyr`, `gpu_win_probe.cyr` — verification programs.
+- `src/main.cyr` — the release binary: the terminal, falling back to the demo. Programs end with a **bare `_entry();`** (never `var r = main();`), exiting via `SYS_EXIT` — see CLAUDE.md § Key Principles.
 
 ## Contributing a change
 

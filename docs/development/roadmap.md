@@ -10,9 +10,9 @@ puka is built **app-first, engine-extracted-later** (ADR-0002). The terminal shi
 phase-2 command center becomes a second consumer, the engine (parser + grid + terminal state) extracts to
 a Sanskrit-named substrate library. Don't pre-extract.
 
-**v1.0 ships on setu** ([ADR-0005](../adr/0005-v1-ships-on-setu-with-gpu-cells.md)): the binary built from
-`src/main.cyr`, a window in the aethersafha compositor on Linux and agnos. The Wayland backend
-(`programs/puka_term.cyr`) stays built and tested as a second `win_*` backend, and does not gate a release.
+**v1.0 is one binary** ([ADR-0005](../adr/0005-v1-ships-on-setu-with-gpu-cells.md),
+[ADR-0006](../adr/0006-one-window-through-cylander.md)): built from `src/main.cyr`, a window of cylander's in the
+aethersafha compositor on agnos and Linux, and on a Wayland desktop.
 
 Terminal work is large, so each release below is one small bite, verified before the next. A release
 that needs something from another repo is marked ⛔ and moves if that lands late. It does not hold up the
@@ -24,7 +24,7 @@ releases after it.
 - [ ] **A daily-drivable terminal on setu**, on Linux and agnos: a resizable window hosting a shell, correct colour, glyphs and cursor, and full-screen programs working.
 - [ ] **GPU-rendered cells** via `mabda` on Linux (AMD GFX9), with `fb.cyr` as the fallback wherever the GPU path is unavailable, which includes agnos today.
 - [ ] **Public engine API frozen** — the parser, grid and terminal-state surface is documented and tested.
-- [ ] **Tests and fuzzing** — both untrusted-input boundaries (the VT parser and the compositor wire) are fuzzed, and the Wayland backend's tests still pass.
+- [ ] **Tests and fuzzing** — the VT parser, puka's untrusted-input boundary, is fuzzed. The compositor's wire is cylander's.
 - [ ] **Benchmarks** in `docs/benchmarks.md`: parser throughput and frame cost, CPU and GPU.
 - [ ] **A full line-by-line security audit** filed in `docs/audit/`, immediately before 1.0.0.
 - [ ] **CHANGELOG** complete from v0.1.0 onward.
@@ -33,8 +33,8 @@ releases after it.
 
 | need | owner | status | gates |
 |---|---|---|---|
-| A clipboard / selection transport | setu + aethersafha | no message exists; aethersafha roadmap D9 | 0.8.4 |
-| Window title and app_id | setu + aethersafha | no message exists; aethersafha roadmap D9 | 0.8.5 |
+| Window title and app_id on aethersafha | setu + aethersafha | no message exists; aethersafha roadmap D9. On Wayland cylander has it | 0.8.5 |
+| Ctrl chords on aethersafha | aethersafha | it keeps every one but C, X, V and A for a window with the clipboard, so Ctrl+D and Ctrl+Z do not arrive | a terminal there |
 | A partial frame then EOF reads as idle forever (audit A-18) | setu | found 2026-11-06, unfixed at 0.9.2 | next setu pin |
 | `cyrius distlib` hides a bundle's leaves behind a named dep's requires block | cyrius | not filed, still so at 6.7.24; worked around with `--no-default-features` | nothing |
 
@@ -44,7 +44,7 @@ releases after it.
 |---|---|
 | **0.7.3** | **P(-1) sweep:** full code audit, security repairs, refactor and optimization. Headless tests and fuzzing for the Wayland wire parser, the last untested boundary. |
 | **0.7.4** | **cyrius 6.7.24 and the latest dependencies.** The agnos terminal size (was 0.8.6), and the characters past CP437 that kashi can draw now. |
-| **0.7.5** | **Retire the console edges:** `src/render/fbdev.cyr`, the evdev device layer and `programs/puka_session.cyr`. Consolidate the setu programs that `src/main.cyr` superseded. `fb.cyr` stays, and `evdev__keymap` moves into `input/keymap.cyr`, because `main.cyr` still needs it. |
+| **0.7.5** | **One window through cylander**, on both desktops, and the console edges retired. |
 | **0.7.6** | **A reply path, then DA and DSR:** the engine has no way to answer the host yet. `CSI c`, `CSI > c`, `CSI 5 n` and `CSI 6 n`, so programs that probe the terminal stop waiting on a timeout. |
 | **0.7.7** | **Charsets and origin mode:** `ESC (` / `ESC )`, SI/SO, DEC Special Graphics, and the DECOM edge cases. |
 
@@ -58,7 +58,7 @@ The P(-1) sweep that CLAUDE.md requires before each minor runs at the end of eac
 | **0.8.1** | **Mouse reporting:** map setu's pointer motion and buttons (already on the wire), modes 1000/1002/1003 and SGR 1006, and the wheel to applications on the alt screen. |
 | **0.8.2** | **Graphemes and paste:** grapheme clustering (combining marks, ZWJ), the bracketed-paste edge cases, and a write queue to the PTY so a large paste cannot be refused part-way. |
 | **0.8.3** | **Keyboard:** CapsLock and non-US keymaps. |
-| **0.8.4** ⛔ | **Selection and clipboard**, once setu carries it. |
+| **0.8.4** | **Selection and clipboard.** cylander has the clipboard of both desktops. |
 | **0.8.5** ⛔ | **Window titles** (OSC 0 / 2), once setu carries them. |
 
 ## 0.9.x — GPU cells and the freeze
@@ -87,13 +87,12 @@ release is tagged.
 - **Engine extraction** (ADR-0002), when the command center arrives as a second consumer.
 - **Wide and vector glyphs** through `rekha` + `sadish`. `kashi` has no wide glyph, so a width-2 cell paints its background and nothing else.
 - **Zero-copy GPU present**, once `mabda` has a public export path for it.
-- **Wayland depth:** key repeat, pointer, clipboard and dmabuf, to take that backend past a working second window.
-- **A bare-framebuffer agnos console**, with no compositor, behind the same `win_*` seam.
+- **A bare-framebuffer agnos console**, with no compositor.
 - **The v3 command center** (separate repo): a multi-pane worktree agent surface, one puka per pane, each running `thoth`. A downstream consumer of the extracted engine.
 
 ## Out of scope for v1.0
 
-- **X11 / macOS / Windows window backends.** Designed for behind the `win_*` seam. Cyrius builds macOS programs, and the engine compiles for macOS at 6.7.24. A terminal there still needs a way to open a window, which the stdlib does not have, and a PTY in `src/pty.cyr`.
+- **X11 / macOS / Windows window backends.** Cyrius builds macOS programs, and the engine compiles for macOS at 6.7.24. A terminal there still needs a way to open a window, which the stdlib does not have, and a PTY in `src/pty.cyr`.
 - **Sixel / Kitty / iTerm2 image protocols.**
 - **Ligatures and complex text shaping.** They need `rekha` vector fonts.
 - **Tabs, splits and a config UI inside puka.** Multiplexing belongs to the command center.

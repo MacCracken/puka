@@ -11,7 +11,7 @@
 # focus, the compositor forwarded, puka received **8 key events, encoded 8, wrote 8** to the PTY, and
 # **agnsh answered with 0 bytes, forever**. Traced statically, end to end, with no burn and no probe:
 #
-#   Enter = HID usage 0x28 -> evdev keycode 28 -> `evdev__keymap` returns **0x0D** (`input/evdev.cyr:74`,
+#   Enter = HID usage 0x28 -> evdev keycode 28 -> `evdev__keymap` returns **0x0D** (`input/keymap.cyr`,
 #   "Enter -> CR") -> `input__printable` -> `utf8_encode(0x0D)` = the single byte **0x0D** -> the child.
 #   agnoshi's `read_line` terminates a line on **`ch == 10`** and on nothing else (`agnsh.cyr:366`).
 #

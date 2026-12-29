@@ -1,0 +1,236 @@
+# window.tcyr — puka's side of its window: what is painted, a new size, the keys and the wheel.
+#
+# The window is a real one over setu, with this program as the desktop at the other end of the socket. ⚠ So nothing here
+# may wait for an answer that has not been sent yet: the surface's id is on the wire before the first frame. The
+# program in the terminal is the other end of a pipe. What cylander does with a desktop is tested there, and the whole
+# terminal is in terminal_window.tcyr.
+#
+# Linux-only and skip-clean: agnos has no AF_UNIX, and a sandbox that refuses the bind prints SKIP.
+
+#define PUKA_LOOP_UNDER_TEST
+include "src/main.cyr"
+
+#ifdef CYRIUS_TARGET_LINUX
+var WT_PATH = "/tmp/puka-window-test.sock";
+var wt_win = 0;
+var wt_desk = 0 - 1;               # the desktop's end
+var wt_child = 0 - 1;              # the program's end of the keyboard
+var wt_msg = 0;
+var wt_bytes = 0;
+
+fn wt_px(x, y): i64 { return load32(cyl_pixels(wt_win) + (y * cyl_width(wt_win) + x) * 4) & 0xFFFFFFFF; }
+fn wt_mark(x, y): i64 { return store32(cyl_pixels(wt_win) + (y * cyl_width(wt_win) + x) * 4, 0x00ABCDEF); }
+
+# The next record from puka, or 0 when there is none.
+fn wt_heard(): i64 {
+    if (fd_wait_ready(wt_desk, 0, 0) != 1) { return 0; }
+    if (setu_read_msg(wt_desk, wt_msg) < 0) { return 0; }
+    return setu_msg_kind(wt_msg);
+}
+
+# What the program in the terminal has been sent is `expected`.
+fn wt_typed(expected, name): i64 {
+    var got[64];
+    var n = 0;
+    if (fd_wait_ready(wt_child, 0, 0) == 1) { n = file_read(wt_child, &got, 64); }
+    assert_eq(n, strlen(expected), name);
+    if (n != strlen(expected)) { return 0; }
+    return assert_eq(memeq(&got, expected, n), 1, name);
+}
+fn wt_key(usage, down): i64 { return setu_send(wt_desk, setu_input_key(1, usage, down)); }
+
+fn wt_open(): i64 {
+    sys_unlink(WT_PATH);
+    var l = setu_listen(WT_PATH);
+    if (l < 0) { return 0; }
+    var c = setu_client_connect(WT_PATH);
+    wt_desk = setu_accept(l);
+    sys_close(l);
+    sys_unlink(WT_PATH);
+    setu_send(wt_desk, setu_surface_created(1));
+    wt_win = puka_win_is(cyl_open_over(CYL_SETU, c, "puka", "puka", 640, 384, PUKA_CELL_W, PUKA_CELL_H, CYL_KEEP));
+    var ends[8];
+    sys_pipe(&ends);
+    wt_child = load32(&ends);
+    pty_master = load32(&ends + 4);
+    wt_msg = setu_msg_new();
+    wt_bytes = alloc(32);
+    return wt_win;
+}
+
+fn t_paint(): i64 {
+    test_group("window — the first frame, and then only what changed");
+    assert_eq(puka_win_cols(wt_win), 80, "640 px are 80 columns");
+    assert_eq(puka_win_rows(wt_win), 24, "384 px are 24 rows");
+    term_init(24, 80);
+    fb_init(PUKA_CELL_W, PUKA_CELL_H);
+    assert_eq(puka_win_paint(wt_win), 1, "a frame went out");
+    assert_eq(wt_heard(), SETU_CREATE_SURFACE, "the desktop is asked for a surface");
+    assert_eq(wt_heard(), SETU_ATTACH, "given the pixels");
+    assert_eq(wt_heard(), SETU_COMMIT, "and told to show them");
+    assert_eq(wt_px(639, 383), 0xFF000000, "the last pixel is black, and opaque");
+    assert_eq(puka_win_paint(wt_win), 0, "nothing changed, so nothing is painted");
+    assert_eq(wt_heard(), 0, "...or sent");
+
+    # ⭐ A keystroke's echo is one row, and the others are not drawn again.
+    wt_mark(100, 5 * 16);
+    wt_mark(100, 0);
+    term_feed_str("\x1b[3;1HX");
+    grid_clear_row_dirty(0);                       # where the cursor was
+    assert_eq(puka_win_paint(wt_win), 1, "one character is a frame");
+    assert_eq(wt_px(100, 5 * 16), 0x00ABCDEF, "⭐ a row below it is not touched");
+    assert_eq(wt_px(100, 0), 0x00ABCDEF, "...nor one above");
+    var ink = 0;
+    var i = 0;
+    while (i < 128) { if (wt_px(i % 8, 2 * 16 + i / 8) != 0xFF000000) { ink = ink + 1; } i = i + 1; }
+    assert(ink > 4, "and the character is there");
+    var used = alloc_used();
+    i = 0;
+    while (i < 50) {
+        term_feed_str("\x1b[3;1HY");
+        puka_win_paint(wt_win);
+        while (wt_heard() != 0) {}
+        i = i + 1;
+    }
+    # setu_read_msg here allocates nothing either: the message is one.
+    return assert_eq(alloc_used() - used, 0, "⛔ fifty frames cost the heap nothing");
+}
+
+fn t_resize(): i64 {
+    test_group("window — a size that is not whole cells");
+    setu_send(wt_desk, setu_configure(1, 700, 450, 0));
+    setu_send(wt_desk, setu_configure(1, 805, 500, 0));
+    assert_eq(puka_events(wt_win, wt_bytes), 1, "a new size does not end the terminal");
+    assert_eq(cyl_width(wt_win), 805, "the window has the last one asked for, to the pixel");
+    assert_eq(cyl_height(wt_win), 500, "...both ways");
+    assert_eq(grid_get_cols(), 100, "the grid has the columns that fit");
+    assert_eq(grid_get_rows(), 31, "...and the rows");
+    wt_mark(802, 100);
+    wt_mark(400, 498);
+    assert_eq(puka_win_paint(wt_win), 1, "all of it is painted");
+    assert_eq(wt_px(802, 100), 0xFF000000, "the strip beside the grid is black");
+    assert_eq(wt_px(400, 498), 0xFF000000, "...and so is the one below");
+    assert_eq(wt_heard(), SETU_ATTACH, "the desktop is told");
+    assert_eq(setu_msg_arg(wt_msg, 1), 805, "...of the whole width");
+    assert_eq(setu_msg_arg(wt_msg, 2), 500, "...and height");
+    while (wt_heard() != 0) {}
+    # cylander holds it to the least size it was opened with.
+    setu_send(wt_desk, setu_configure(1, 3, 2, 0));
+    puka_events(wt_win, wt_bytes);
+    assert_eq(cyl_width(wt_win), 8, "⛔ a window smaller than a cell is one cell");
+    assert_eq(cyl_height(wt_win), 16, "...and never less, because whole cells are what is drawn");
+    assert_eq(puka_win_paint(wt_win), 1, "and it is painted");
+    # More than the grid can have: what is left over is black.
+    setu_send(wt_desk, setu_configure(1, 3900, 40, 0));
+    puka_events(wt_win, wt_bytes);
+    assert_eq(grid_get_cols(), GRID_MAX_COLS, "a window wider than the largest grid has the largest");
+    assert_eq(puka_win_paint(wt_win), 1, "...is painted");
+    assert_eq(wt_px(3899, 5), 0xFF000000, "...to its end");
+    setu_send(wt_desk, setu_configure(1, 640, 384, 0));
+    puka_events(wt_win, wt_bytes);
+    puka_win_paint(wt_win);
+    while (wt_heard() != 0) {}
+    return 0;
+}
+
+fn t_keys(): i64 {
+    test_group("window — keys");
+    LD_OWNED_HERE = 0;                             # the kernel's terminal cooks, as on Linux
+    wt_key(0x04, 1);
+    wt_key(0x04, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("a", "a press types, and a release does not");
+    # ⭐ Until cylander kept the modifiers, puka on aethersafha typed no capital and no '|'.
+    wt_key(0xE1, 1);
+    wt_key(0x04, 1);
+    wt_key(0x04, 0);
+    wt_key(0x31, 1);
+    wt_key(0x31, 0);
+    wt_key(0xE1, 0);
+    wt_key(0x05, 1);
+    wt_key(0x05, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("A|b", "⭐ with Shift held, and then without");
+    wt_key(0x3E, 1);
+    wt_key(0x3E, 0);
+    wt_key(0x49, 1);
+    wt_key(0x49, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("\x1b[15~\x1b[2~", "F5 and Insert, which had no number before");
+    wt_key(0x06, 1);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("c", "a key goes down");
+    sleep_ms(450);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("c", "⭐ and is typed again while it is held");
+    wt_key(0x06, 0);
+    puka_events(wt_win, wt_bytes);
+    sleep_ms(60);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("", "until it is let go");
+
+    test_group("window — what has scrolled off");
+    var i = 0;
+    while (i < 60) { term_feed_str("line\r\n"); i = i + 1; }
+    puka_win_paint(wt_win);
+    setu_send(wt_desk, setu_input_ptr_scroll(1, 2));
+    puka_events(wt_win, wt_bytes);
+    assert_eq(grid_view_off_get(), 2, "two detents of the wheel are two lines back");
+    puka_win_wheel(60);
+    assert_eq(grid_view_off_get(), 2, "half a detent, from a touchpad, is none yet");
+    puka_win_wheel(60);
+    assert_eq(grid_view_off_get(), 3, "...and with the other half one");
+    wt_key(0xE1, 1);
+    wt_key(0x4B, 1);
+    wt_key(0x4B, 0);
+    puka_events(wt_win, wt_bytes);
+    assert_eq(grid_view_off_get(), 26, "Shift+PageUp is a page less one line");
+    wt_key(0x4E, 1);
+    wt_key(0x4E, 0);
+    wt_key(0xE1, 0);
+    puka_events(wt_win, wt_bytes);
+    assert_eq(grid_view_off_get(), 3, "Shift+PageDown is the way back");
+    wt_typed("", "and the program in the terminal hears of none of it");
+    wt_key(0xE1, 1);
+    wt_key(0xE1, 0);
+    puka_events(wt_win, wt_bytes);
+    assert_eq(grid_view_off_get(), 3, "⛔ Shift alone does not jump to the prompt");
+    wt_key(0x04, 1);
+    wt_key(0x04, 0);
+    puka_events(wt_win, wt_bytes);
+    assert_eq(grid_view_off_get(), 0, "typing does");
+    return wt_typed("a", "...and types");
+}
+
+fn t_end(): i64 {
+    test_group("window — the end");
+    setu_send(wt_desk, setu_close(1));
+    assert_eq(puka_events(wt_win, wt_bytes), 0, "a closed window ends the terminal");
+    sys_close(wt_desk);
+    assert_eq(puka_events(wt_win, wt_bytes), 0, "and so does a desktop that is gone");
+    assert_eq(puka_win_paint(wt_win), 0, "nothing is painted for it");
+    return cyl_close(wt_win);
+}
+#endif
+
+fn wt_main(): i64 {
+    alloc_init();
+    #ifdef CYRIUS_TARGET_LINUX
+    if (wt_open() == 0) {
+        syscall(SYS_WRITE, 1, "SKIP window: AF_UNIX listen refused (sandbox)\n", 46);
+        assert(1, "skipped");
+        return assert_summary();
+    }
+    t_paint();
+    t_resize();
+    t_keys();
+    t_end();
+    #endif
+    #ifndef CYRIUS_TARGET_LINUX
+    assert(1, "skipped: agnos places a client on a channel, not on a socket");
+    #endif
+    return assert_summary();
+}
+
+fn wt_entry(): i64 { var rc = wt_main(); syscall(SYS_EXIT, rc); return 0; }
+wt_entry();

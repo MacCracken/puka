@@ -17,7 +17,7 @@ include "src/grid.cyr"
 include "src/unicode.cyr"
 include "src/terminal.cyr"
 include "src/input.cyr"
-include "src/input/evdev.cyr"
+include "src/input/keymap.cyr"
 include "src/input/keymap.cyr"
 include "src/line_discipline.cyr"
 

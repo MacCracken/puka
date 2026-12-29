@@ -1,6 +1,6 @@
 # 0005 — v1.0 ships on setu, with GPU-rendered cells
 
-**Status**: Accepted
+**Status**: Accepted; the Wayland half is amended by [0006](0006-one-window-through-cylander.md)
 **Date**: 2026-11-08
 
 ## Context

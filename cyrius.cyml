@@ -26,14 +26,14 @@ modules = [
 # Why each dependency is declared the way it is, and why mabda is not: docs/architecture/001-dependencies.md
 # `path` is a dev override: uncomment one and build with CYRIUS_LOCAL=<name> to use an unpushed sibling.
 [deps]
-stdlib = ["string", "fmt", "alloc", "io", "vec", "str", "syscalls", "assert", "bench", "args", "hashmap", "tagged", "fnptr", "result", "net", "chrono"]
+stdlib = ["string", "fmt", "alloc", "io", "vec", "str", "syscalls", "assert", "bench", "args", "hashmap", "tagged", "fnptr", "result", "net", "chrono", "mmap"]
 
 # The engine bundle needs kashi and nothing else; the rest is the app half. `app` is on by default, so
 # every build resolves everything. Regenerate dist/ with `cyrius distlib --no-default-features`: see
 # "`dist/puka.cyr` needs kashi" in docs/architecture/001-dependencies.md for what a plain run breaks.
 [features]
 default = ["app"]
-app = ["setu", "dhancha"]
+app = ["setu", "takhti", "dhancha", "cylander"]
 
 [deps.kashi]
 git = "https://github.com/MacCracken/kashi.git"
@@ -46,12 +46,27 @@ modules = ["src/font_data.cyr"]
 optional = true
 git = "https://github.com/MacCracken/setu.git"
 # path = "../setu"
-tag = "0.9.2"
+tag = "0.10.0"
 modules = ["dist/setu.cyr"]
+
+# aethersafha's clipboard, for cylander. puka does not copy or paste yet.
+[deps.takhti]
+optional = true
+git = "https://github.com/MacCracken/takhti.git"
+tag = "0.1.0"
+modules = ["dist/takhti.cyr"]
 
 [deps.dhancha]
 optional = true
 git = "https://github.com/MacCracken/dhancha.git"
 # path = "../dhancha"
-tag = "0.13.0"
+tag = "0.14.0"
 modules = ["dist/dhancha.cyr"]
+
+# The window, on aethersafha and on Wayland: docs/adr/0006-one-window-through-cylander.md. After setu and takhti, which it calls.
+[deps.cylander]
+optional = true
+git = "https://github.com/MacCracken/cylander.git"
+# path = "../cylander"
+tag = "0.2.1"
+modules = ["dist/cylander.cyr"]

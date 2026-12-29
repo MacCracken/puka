@@ -1,0 +1,113 @@
+# window.cyr — puka's window: cylander's, seen in cells.
+#
+# cylander opens it on aethersafha or on a Wayland desktop, and has the buffers and the events. What is here is what a
+# terminal adds to that: the grid that fits the window, the rows that changed, and what a key and the wheel do.
+#
+# Co-compiled after the engine, the renderer, input/keymap.cyr, pty.cyr and ui.cyr; main.cyr has the loop.
+
+# kashi's built-in VGA cell is 8x16.
+var PUKA_CELL_W = 8;
+var PUKA_CELL_H = 16;
+
+var puka_wheel = 0;        # what of the wheel's next detent has come so far, in 120ths
+var puka_bare = 1;         # 1 when the window has pixels nobody painted: a new size, or none shown yet
+var puka_shown = 0;        # frames the desktop has taken
+
+# A window for `rows` by `cols` cells, or 0; cyl_error_text says why. The desktop may give it another size at once.
+# ⛔ CYL_KEEP: only the rows that changed are drawn, so a buffer has to have the last frame in it.
+# ⛔ One cell is the smallest: the grid is never smaller, and what is drawn is whole cells.
+fn puka_win_open(rows, cols): i64 {
+    return puka_win_is(cyl_open(CYL_ANY, "puka", "puka", cols * PUKA_CELL_W, rows * PUKA_CELL_H,
+        PUKA_CELL_W, PUKA_CELL_H, CYL_KEEP));
+}
+# The window `win` is puka's from here on, with nothing painted in it.
+fn puka_win_is(win): i64 {
+    puka_wheel = 0;
+    puka_bare = 1;
+    puka_shown = 0;
+    return win;
+}
+
+# The whole cells that fit. term_init and term_resize take the grid's largest size where these are more.
+fn puka_win_rows(win): i64 { return cyl_height(win) / PUKA_CELL_H; }
+fn puka_win_cols(win): i64 { return cyl_width(win) / PUKA_CELL_W; }
+
+# Take the size the desktop asks for: the pixels, the grid, the renderer and the program in it. 0, or -1 and nothing
+# has changed.
+fn puka_win_resize(win): i64 {
+    if (cyl_resize(win) < 0) { return 0 - 1; }
+    puka_bare = 1;
+    term_resize(puka_win_rows(win), puka_win_cols(win));      # marks every row dirty
+    if (fb_resize() < 0) { puka__say("puka: fb refit FAILED after resize\n", 35); }
+    # The sizes are the grid's, because term_resize may have taken less than there is room for.
+    pty_set_winsize(pty_master, grid_get_rows(), grid_get_cols());
+    return 0;
+}
+
+# Black and opaque: what is beside and below the grid, where the window is not a whole number of cells.
+fn puka__black(px, n): i64 {
+    var i = 0;
+    while (i < n) { store32(px + i * 4, 0xFF000000); i = i + 1; }
+    return 0;
+}
+
+# Draw the rows that changed and show them. 1 when a frame went out, 0 when there was nothing to show or no place to
+# draw it now, below 0 when the desktop is gone.
+# ⛔ THE PIXELS FIRST. fb_render clears the rows' marks, so a frame that then found both buffers with the desktop would
+# be lost. They stay marked until there is a place, and the desktop's giving one back ends the wait.
+fn puka_win_paint(win): i64 {
+    if (puka_bare == 0) { if (grid_any_dirty() == 0) { return 0; } }
+    var dst = cyl_pixels(win);
+    if (dst == 0) { return 0; }
+    var w = cyl_width(win);
+    var h = cyl_height(win);
+    var rows = grid_get_rows();
+    var top = 0;
+    var end = rows;
+    # Scrolled back, a changed row is shown at another place, and fb_render paints them all.
+    if (puka_bare == 0) { if (grid_view_off_get() == 0) {
+            while (grid_row_dirty(top) == 0) { top = top + 1; }
+            while (grid_row_dirty(end - 1) == 0) { end = end - 1; }
+        } }
+    fb_render();
+    var y = top * PUKA_CELL_H;
+    var n = (end - top) * PUKA_CELL_H;
+    if (puka_bare == 1) {
+        puka__black(dst, w * h);
+        n = h;
+    }
+    puka_ui_present_rows(dst, w, h, w, y, n);
+    if (cyl_present_part(win, 0, y, w, n) < 0) { return 0 - 1; }
+    puka_bare = 0;
+    puka_shown = puka_shown + 1;
+    return 1;
+}
+
+# One key event of cylander's, for the program in the terminal. 1 when it was of use.
+# A held key comes again and again with 2 for its value, and a release with 0.
+fn puka_win_key(ev, bytes): i64 {
+    if (cyl_event_value(ev) == 0) { return 0; }
+    var code = cyl_event_code(ev);
+    var mods = cyl_event_mods(ev);                # Shift 1, Alt 2, Ctrl 4, Super 8: MOD_* has the same bits
+    if ((mods & MOD_SHIFT) != 0) {                # Shift+PageUp and Shift+PageDown move through what has scrolled off
+        var page = grid_get_rows() - 1;
+        if (page < 1) { page = 1; }
+        if (code == 104) { grid_scroll_view(page); return 1; }
+        if (code == 109) { grid_scroll_view(0 - page); return 1; }
+    }
+    var n = input_from_keycode(code, mods, bytes);
+    if (n <= 0) { return 0; }                     # a modifier, or a key puka has no bytes for
+    # Typing goes to the prompt, so the prompt is what is shown.
+    if (grid_view_off_get() != 0) { grid_view_reset(); }
+    puka_input_deliver(bytes, n);
+    return 1;
+}
+
+# The wheel: a line of history for each detent, up is back.
+fn puka_win_wheel(v): i64 {
+    puka_wheel = puka_wheel + v;
+    var n = puka_wheel / 120;
+    puka_wheel = puka_wheel - 120 * n;
+    if (n != 0) { grid_scroll_view(n); }
+    return n;
+}

@@ -2,7 +2,50 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.7.5] - 2026-12-29 — one window, on aethersafha and on Wayland
+
+puka's window is [cylander](https://github.com/MacCracken/cylander)'s now, and `build/puka` opens it on either desktop
+([ADR-0006](docs/adr/0006-one-window-through-cylander.md)). puka had two window backends, one in the release binary and one in
+a program beside it, and each lacked what the other had.
+
+### Changed
+
+- **`build/puka` is the terminal on Wayland as well.** `programs/puka_term.cyr` is gone. On Linux the window opens on
+  `$WAYLAND_DISPLAY`, or in aethersafha where `$SETU_SOCKET` names it. ⚠ aethersafha is no longer looked for at setu's usual
+  path without that.
+- **The window has the size the desktop gives it, to the pixel.** On aethersafha it was cut to whole cells, and what the
+  desktop had behind it showed beside and below. That margin is black now, as it was on Wayland.
+- **Between events puka sleeps on Linux**, waiting for the desktop and the shell at once. The setu loop looked every two
+  milliseconds.
+- cylander 0.2.1 and takhti 0.1.0 are dependencies, setu 0.9.2 → 0.10.0, dhancha 0.13.0 → 0.14.0.
+- Linux under `CYRIUS_DCE=1` 244,880 → **294,576 B**, which now has the Wayland window in it. agnos 694,400 → **748,024 B**.
+
+### Added
+
+- **On aethersafha: Shift**, so capitals and `|`, `"`, `~` and the rest can be typed, **the function keys, Home, End, Insert,
+  Delete, PageUp and PageDown**, and Shift+PageUp and Shift+PageDown through what has scrolled off.
+- **A held key repeats**, on both desktops: at the desktop's pace on Wayland, after 400 ms and every 33 ms on aethersafha.
+- **The wheel on Wayland.**
+- **The terminal ends with its shell**, also when a program the shell left behind still holds it. The setu loop waited for
+  that one too.
+
+### Removed
+
+- The `win_*` seam with both its backends (`src/platform/window.cyr`, `src/platform/wayland/`, `src/platform/setu/`), and the
+  programs `puka_term`, `puka_setu_term`, `puka_setu_probe` and `wl_probe`.
+- **The console edges**, as planned for this version: `src/render/fbdev.cyr`, the device half of
+  `src/input/evdev.cyr` and `programs/puka_session.cyr`. The key table moved into `src/input/keymap.cyr`.
+- The engine bundle, `dist/puka.cyr`, has changed in a comment only.
+
+### Tests
+
+777 assertions in 19 files (821 in 21). `tests/window.tcyr` and `tests/keymap.tcyr` are new, and `tests/terminal_window.tcyr` runs
+the whole terminal over the new window. The tests of the two old backends went with them; cylander has its own for both desktops.
+
+Run on Hyprland 0.57.2 without a screen: a login shell, Shift and quotes, a held key, Ctrl+C, the wheel, a drag, a new size,
+`exit`. And on agnos 1.59.0 with aethersafha 0.18.7 in QEMU: typing with Shift, a held key, maximizing, closing, and agnos's own
+`puka-terminal` and `puka-child-stdout` checks. ⚠ Those two hold each key for half a second by default, which repeats now: give them
+`PUKA_KEY_HOLD_MS=200`. Not run on hardware.
 
 ## [0.7.4] - 2026-12-24 — cyrius 6.7.24, a window size on agnos, and the AGPL
 

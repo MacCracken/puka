@@ -1,6 +1,6 @@
 # puka — Architecture Overview
 
-> **Last Updated**: 2026-12-24 (0.7.4)
+> **Last Updated**: 2026-12-29 (the window through cylander)
 >
 > System-level module map and data flow. For *why* a decision was made, see
 > [`../adr/`](../adr/). For non-obvious code invariants, see the numbered notes
@@ -51,12 +51,12 @@ share its vocabulary, but flow in opposite directions.
                                           │  XRGB8888 (pixfmt.cyr)
                                           ▼
                                    ┌──────────────┐
-                                   │  win_* seam  │  window.cyr  (→ aethersafha)
+                                   │  window.cyr  │  cells, changed rows, keys, the wheel
                                    └──────────────┘
-                                          │
+                                          │  cylander
                                           ▼
-              setu client → aethersafha        (Linux and agnos — v1.0)
-              · Wayland client → compositor    (Linux desktop — second backend)
+              aethersafha, over setu (AGNOS and Linux)
+              · a Wayland desktop (Linux)
 ```
 
 Two invariants hold this together:
@@ -87,14 +87,11 @@ Two invariants hold this together:
 | `render/pixfmt.cyr` | RGB → XRGB8888 and the damage-aware row blit |
 | `render/atlas.cyr` | kashi glyphs → RGBA8 coverage texture for the GPU pass (0.9.x) |
 | `input.cyr` | keyboard → escape-sequence encoding and bracketed paste; pure, headless |
-| `input/keymap.cyr` | shared evdev-keycode → bytes bridge |
+| `input/keymap.cyr` | Linux keycode and modifiers → bytes, US layout |
 | `ui.cyr` | the dhancha widget tree the window is built from |
-| `platform/setu/window_setu.cyr` | the setu `win_*` backend: the window the release binary uses |
-| `platform/window.cyr`, `platform/wayland/*` | the Wayland `win_*` backend: wire codec, xdg-shell, `wl_shm` |
+| `window.cyr` | puka's side of cylander's window: sizes in cells, the rows that changed, keys, the wheel |
 | `platform/gpu/gpu.cyr` | the `pgpu_*` seam over mabda's native AMD backend; in no entry point yet |
-| `main.cyr` | the release binary: the terminal over setu, falling back to the demo |
-| `programs/puka_term.cyr` | the Wayland terminal loop |
-| `render/fbdev.cyr`, `input/evdev.cyr` device layer, `programs/puka_session.cyr` | superseded console edges, retired at 0.7.5 |
+| `main.cyr` | the release binary: the terminal, falling back to the demo |
 
 ## Platform split
 
@@ -102,11 +99,11 @@ puka runs on **Linux and agnos**. The core (`parser` / `unicode` / `grid` / `ter
 is platform-agnostic and headless. Only the **edges** are platform-specific:
 
 - **PTY**: a Linux pty pair, or an agnos channel in PTY mode with `line_discipline.cyr` on top. Both carry the window size.
-- **Window / surface** (the `win_*` seam): setu to aethersafha on Linux and agnos, the v1.0 target ([ADR-0005](../adr/0005-v1-ships-on-setu-with-gpu-cells.md)), or a sovereign Wayland client as a second backend on Linux.
-- **Input**: key events from the compositor, setu or `wl_keyboard`, both feeding the same `evdev__keymap` → `input_encode` bridge.
+- **Window / surface**: cylander's, on aethersafha over setu or on a Wayland desktop ([ADR-0006](../adr/0006-one-window-through-cylander.md)).
+- **Input**: cylander's key events, with Linux's keycode and the modifiers held on either desktop, through `evdev__keymap` → `input_encode`.
 - **GPU render** (0.9.x): `mabda`'s native AMD backend (sovereign, no FFI), on Linux. On agnos its ioctl path fails closed, so agnos renders on the CPU.
 
-A **macOS / X11 / Windows backend** is a future `win_*` implementation. Cyrius builds macOS programs, and
+A **macOS / X11 / Windows** window would be a half of cylander's. Cyrius builds macOS programs, and
 the engine compiles for macOS. What is missing there is a way to open a window, which the stdlib does not
 have, and a PTY (see [CLAUDE.md § Platform reality](../../CLAUDE.md)).
 

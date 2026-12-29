@@ -45,4 +45,4 @@ filed under [`docs/audit/`](docs/audit/).
 ## Scope notes
 
 - **puka-specific** issues — the VT parser, grid/terminal state, PTY plumbing, input encoding, the framebuffer renderer — belong here.
-- Issues in a consumed crate (`kashi`, `rekha`, `mabda`, `sakshi`, kavach, t-ron) belong to the owning project — report them there.
+- Issues in a consumed crate (`cylander`, which reads what the desktop sends, `kashi`, `rekha`, `mabda`, `sakshi`, kavach, t-ron) belong to the owning project — report them there.

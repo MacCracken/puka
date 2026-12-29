@@ -1,0 +1,68 @@
+# keymap.tcyr — a key and the modifiers held, as the bytes a program in the terminal reads.
+#
+# The numbers are Linux's keycodes, as cylander gives them on either desktop. Which modifiers are held is cylander's to
+# know, and tested there.
+
+include "src/parser.cyr"
+include "src/grid.cyr"
+include "src/unicode.cyr"
+include "src/terminal.cyr"
+include "src/input.cyr"
+include "src/input/keymap.cyr"
+
+var kout[16];
+
+# Key `code` with `mods` gives exactly `expected` (none of these has a 0 byte in it).
+fn gives(code, mods, expected, name): i64 {
+    var n = input_from_keycode(code, mods, &kout);
+    assert_eq(n, strlen(expected), name);
+    return assert_eq(memeq(&kout, expected, strlen(expected)), 1, name);
+}
+
+fn main() {
+    alloc_init();
+    term_init(24, 80);
+
+    test_group("letters, digits and punctuation, and what Shift makes of them");
+    gives(30, 0, "a", "A is 'a'");
+    gives(30, MOD_SHIFT, "A", "...and 'A' with Shift");
+    gives(44, 0, "z", "Z is 'z'");
+    gives(2, 0, "1", "1 is '1'");
+    gives(2, MOD_SHIFT, "!", "...and '!' with Shift");
+    gives(11, MOD_SHIFT, ")", "0 with Shift is ')'");
+    gives(53, 0, "/", "slash");
+    gives(53, MOD_SHIFT, "?", "...and '?' with Shift");
+    gives(43, 0, "\\", "backslash");
+    gives(57, 0, " ", "space");
+
+    test_group("Ctrl and Alt");
+    gives(46, MOD_CTRL, "\x03", "Ctrl+C is 0x03");
+    gives(46, MOD_CTRL | MOD_SHIFT, "\x03", "...with Shift as well");
+    gives(45, MOD_ALT, "\x1bx", "Alt+X is ESC x");
+
+    test_group("Enter, Tab, Backspace, Esc");
+    gives(28, 0, "\r", "Enter is CR");
+    gives(96, 0, "\r", "...and so is the keypad's");
+    gives(15, 0, "\t", "Tab");
+    gives(15, MOD_SHIFT, "\x1b[Z", "Shift+Tab goes back");
+    gives(14, 0, "\x7f", "Backspace is DEL");
+    gives(1, 0, "\x1b", "Esc");
+
+    test_group("named keys keep their modifiers");
+    gives(103, 0, "\x1b[A", "Up");
+    gives(103, MOD_SHIFT, "\x1b[1;2A", "Shift+Up");
+    gives(106, MOD_CTRL, "\x1b[1;5C", "Ctrl+Right");
+    gives(111, 0, "\x1b[3~", "Delete");
+    gives(104, 0, "\x1b[5~", "PageUp");
+    gives(63, 0, "\x1b[15~", "F5");
+
+    test_group("what types nothing");
+    assert_eq(input_from_keycode(42, MOD_SHIFT, &kout), 0, "the Shift key itself");
+    assert_eq(input_from_keycode(29, MOD_CTRL, &kout), 0, "the Ctrl key itself");
+    assert_eq(input_from_keycode(9999, 0, &kout), 0, "a key that is not in the table");
+    assert_eq(input_from_keycode(0, 0, &kout), 0, "no key");
+    return assert_summary();
+}
+
+fn _entry(): i64 { var rc = main(); syscall(SYS_EXIT, rc); return 0; }
+_entry();

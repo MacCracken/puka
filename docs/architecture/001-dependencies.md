@@ -19,7 +19,7 @@ compile, and CI's `--agnos` and test builds run without it, so they carry every 
 Nothing that is built needs it: the one consumer, `src/platform/gpu/gpu.cyr` (the `pgpu_*` seam), is
 not included by any entry point. The two GPU probes (`programs/gpu_probe.cyr`,
 `programs/gpu_win_probe.cyr`) include `lib/mabda.cyr` themselves, along with `lib/sakshi.cyr` and
-`lib/mmap.cyr`, which mabda calls and puka does not declare. See the next section for where those
+`lib/mmap.cyr`, which mabda calls. See the next section for where those
 includes resolve.
 
 Declaring it would cost every build. Measured at cyrius 6.7.9 with mabda 4.2.0 declared, the
@@ -46,7 +46,7 @@ When `include "lib/X.cyr"` finds no `lib/X.cyr` in the project, cycc opens
 `src/frontend/lex.cyr`). A program can therefore reach a stdlib module, or a bundle the toolchain
 ships, that the manifest never declares. It gets it at the toolchain's version, not at a tag puka
 chose, and without a `cyrius.lock` hash. The GPU probes rely on this for mabda (4.5.4 at cyrius
-6.7.24) and sakshi; `mmap` is in `lib/` since that pin, because the stdlib's own modules bring it. It
+6.7.24) and sakshi. It
 is acceptable for developer probes that CI does not build; anything an entry point includes should be
 declared instead.
 
@@ -58,20 +58,15 @@ cyrius 6.5.8, and the window size (`sys_chan_winsz_set`), which landed in 6.7.22
 `--agnos` build fails with `undefined function 'sys_chan_winsz_set'`, which reads like a puka bug and
 is a toolchain floor. It matters only if the pin is ever lowered.
 
-## What goes through dhancha, and what does not
+## What goes through cylander, and what through dhancha
 
-- **Connect, fd and close** go through dhancha's client layer: `win_open` / `win_fd` / `win_close`
-  in `src/platform/setu/window_setu.cyr` call `dh_client_connect` / `_fd` / `_close`, which delegate
-  to setu.
-- **Present and input** call setu directly: `setu_client_present` and `setu_client_poll_input`.
-  dhancha's `dh_client_present` renders a widget surface and `dh_client_next_event` returns a
-  `DhEvent`; puka presents a raw XRGB terminal buffer and maps HID usages to evdev itself. Moving
-  these onto dhancha is a port, not a rename.
+- **The window** is cylander's: connection, buffers, events. puka calls neither setu nor takhti, but declares both, because
+  cylander calls them and carries neither. The tags are the ones cylander names.
 - **The window's contents** are a dhancha widget tree (`src/ui.cyr`): a `WINDOW` root with the grid
   as a canvas widget, drawn by `dh_draw_widget`.
 
-Because puka calls setu directly it declares setu itself, and puka's `[deps.setu]` tag is the one
-that resolves: it overrides the setu tag dhancha declares. kashi works the same way. From dhancha
+puka's `[deps.setu]` tag is the one that resolves: it overrides the tags that cylander and dhancha declare. It cannot go
+below 0.10.0, whose clipboard cylander calls. kashi works the same way. From dhancha
 0.10.5 kashi cannot go below 1.1.0, because dhancha's text path calls its Unicode lookup, and from
 0.13.0 setu cannot go below 0.8.12.
 
@@ -102,7 +97,7 @@ every named dep's modules and the bundle, and records a leaf only when a symbol 
 The bundles of setu, sadish and rupa open with requires blocks of their own, which define everything
 the engine calls, so nothing comes up undefined and nothing is recorded.
 
-Those deps belong to the app half, so setu and dhancha, which brings the rest, are `optional` under the
+Those deps belong to the app half, so setu, takhti, cylander and dhancha, which brings the rest, are `optional` under the
 `app` feature, which is on by default. Every build resolves them exactly as before; the feature split left `lib/`, `cyrius.lock`
 and both binaries byte-identical. `--no-default-features` leaves the verify with kashi alone, which is
 the engine's real dependency set, and it proves `syscalls`, `alloc`, `string` and `io`.
