@@ -2,6 +2,13 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.6] - 2026-12-30 — the program for AGNOS
+
+### Added
+
+- **The release has `puka-agnos`, the program for AGNOS**, and `SHA256SUMS` for both programs. It had the one for Linux alone, so
+  a package of puka could not be made for AGNOS.
+
 ## [0.7.5] - 2026-12-29 — one window, on aethersafha and on Wayland
 
 puka's window is [cylander](https://github.com/MacCracken/cylander)'s now, and `build/puka` opens it on either desktop

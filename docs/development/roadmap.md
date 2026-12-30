@@ -45,8 +45,9 @@ releases after it.
 | **0.7.3** | **P(-1) sweep:** full code audit, security repairs, refactor and optimization. Headless tests and fuzzing for the Wayland wire parser, the last untested boundary. |
 | **0.7.4** | **cyrius 6.7.24 and the latest dependencies.** The agnos terminal size (was 0.8.6), and the characters past CP437 that kashi can draw now. |
 | **0.7.5** | **One window through cylander**, on both desktops, and the console edges retired. |
-| **0.7.6** | **A reply path, then DA and DSR:** the engine has no way to answer the host yet. `CSI c`, `CSI > c`, `CSI 5 n` and `CSI 6 n`, so programs that probe the terminal stop waiting on a timeout. |
-| **0.7.7** | **Charsets and origin mode:** `ESC (` / `ESC )`, SI/SO, DEC Special Graphics, and the DECOM edge cases. |
+| **0.7.6** | **The release has the program for AGNOS** beside the one for Linux. |
+| **0.7.7** | **A reply path, then DA and DSR:** the engine has no way to answer the host yet. `CSI c`, `CSI > c`, `CSI 5 n` and `CSI 6 n`, so programs that probe the terminal stop waiting on a timeout. |
+| **0.7.8** | **Charsets and origin mode:** `ESC (` / `ESC )`, SI/SO, DEC Special Graphics, and the DECOM edge cases. |
 
 The P(-1) sweep that CLAUDE.md requires before each minor runs at the end of each line.
 

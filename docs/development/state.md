@@ -5,13 +5,13 @@
 
 ## Version
 
-**0.7.5** (2026-12-29) is the last release — see [`../../CHANGELOG.md`](../../CHANGELOG.md). Release narrative belongs
+**0.7.6** (2026-12-30) is the last release — see [`../../CHANGELOG.md`](../../CHANGELOG.md). Release narrative belongs
 there, not here.
 
 The window is [cylander](https://github.com/MacCracken/cylander)'s, and
 `build/puka` runs on aethersafha and on Wayland alike ([ADR-0006](../adr/0006-one-window-through-cylander.md)). Both window
 backends, the Wayland program and the console edges are gone. What the sections below measure without a
-date is of this release; what they date to 2026-12-24 is 0.7.4's.
+date is of 0.7.5, and 0.7.6 changed the release and not the program: it has `puka-agnos` too. What they date to 2026-12-24 is 0.7.4's.
 
 0.7.4 before it moved to cyrius 6.7.24 and each dependency's latest tag, and the license to AGPL-3.0-only. On agnos a
 program in puka now learns the size of its window. A resize the compositor could not take yet is shown once it

@@ -87,7 +87,8 @@ jobs:
         # enough: every one of those three was a compile-time fact on the agnos arm.
         run: |
           mkdir -p build
-          cyrius build --agnos src/main.cyr build/puka_agnos
+          # With the flag the release builds it with: puka-agnos is published.
+          CYRIUS_DCE=1 cyrius build --agnos src/main.cyr build/puka-agnos
           cyrius build --agnos src/test.cyr build/test_agnos
           echo "agnos target: entry + tests build"
 
