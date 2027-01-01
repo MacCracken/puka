@@ -1,6 +1,6 @@
 # puka — Architecture Overview
 
-> **Last Updated**: 2026-12-29 (the window through cylander)
+> **Last Updated**: 2026-12-31 (the keys with Ctrl)
 >
 > System-level module map and data flow. For *why* a decision was made, see
 > [`../adr/`](../adr/). For non-obvious code invariants, see the numbered notes
@@ -82,7 +82,7 @@ Two invariants hold this together:
 | `grid.cyr` | cells, cursor, scroll region, tab stops, scrollback ring, alt screen, per-row damage |
 | `terminal.cyr` | VT semantics: applies parser actions to the grid (CUP/ED/EL/SGR/DECSTBM/modes) |
 | `pty.cyr` | PTY allocation, child spawn (explicit argv), read/write. Linux and agnos arms |
-| `line_discipline.cyr` | echo and line editing on agnos, which has no kernel tty layer |
+| `line_discipline.cyr` | echo and line editing (Backspace, Ctrl+U, Ctrl+W) on agnos, which has no kernel tty layer |
 | `render/fb.cyr` | grid → RGB: colour resolution, glyph blit (kashi), cursor, damage, PPM dump |
 | `render/pixfmt.cyr` | RGB → XRGB8888 and the damage-aware row blit |
 | `render/atlas.cyr` | kashi glyphs → RGBA8 coverage texture for the GPU pass (0.9.x) |
@@ -101,6 +101,7 @@ is platform-agnostic and headless. Only the **edges** are platform-specific:
 - **PTY**: a Linux pty pair, or an agnos channel in PTY mode with `line_discipline.cyr` on top. Both carry the window size.
 - **Window / surface**: cylander's, on aethersafha over setu or on a Wayland desktop ([ADR-0006](../adr/0006-one-window-through-cylander.md)).
 - **Input**: cylander's key events, with Linux's keycode and the modifiers held on either desktop, through `evdev__keymap` → `input_encode`.
+  aethersafha sends the keys with Ctrl because puka asks for them (`CYL_CHORDS`), and keeps Ctrl with Tab, Q and F2 to F10.
 - **GPU render** (0.9.x): `mabda`'s native AMD backend (sovereign, no FFI), on Linux. On agnos its ioctl path fails closed, so agnos renders on the CPU.
 
 A **macOS / X11 / Windows** window would be a half of cylander's. Cyrius builds macOS programs, and

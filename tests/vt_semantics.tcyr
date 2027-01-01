@@ -206,22 +206,28 @@ fn main() {
 
     test_group("erasing a typed character");
     t("\x1b[1;80HZ");
+    assert_eq(term_prev_glyph(), 0x5A, "at a pending wrap the last one is under the cursor");
     term_erase_prev();
     assert_eq(grid_glyph(0, 79), 0x20, "at a pending wrap the character under the cursor goes");
     assert_eq(grid_cursor_col(), 79, "and the cursor stays");
     t("abc");
+    assert_eq(term_prev_glyph(), 0x63, "ordinarily it is before the cursor");
     term_erase_prev();
     assert_eq(grid_glyph(0, 2), 0x20, "ordinarily the one before the cursor");
     assert_eq(grid_cursor_col(), 2, "and the cursor backs up");
     t("\x1b[1;80Hab");
     term_erase_prev();
     assert_eq(grid_cursor_row(), 1, "the second character wrapped to row 1");
+    assert_eq(term_prev_glyph(), 0x61, "and at the start of a row at the end of the one above");
     term_erase_prev();
     assert_eq(grid_cursor_row(), 0, "erasing across the wrap goes back up");
     assert_eq(grid_glyph(0, 79), 0x20, "and takes the character at the end of the row");
     t("");
     term_erase_prev();
     assert_eq(grid_cursor_col(), 0, "at home there is nothing to erase");
+    assert_eq(term_prev_glyph(), 0 - 1, "...and nothing to look at");
+    t("\xe4\xb8\xad");
+    assert_eq(term_prev_glyph(), 0, "a wide character is two cells, and the second has no character of its own");
 
     return assert_summary();
 }

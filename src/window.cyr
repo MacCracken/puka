@@ -3,7 +3,8 @@
 # cylander opens it on aethersafha or on a Wayland desktop, and has the buffers and the events. What is here is what a
 # terminal adds to that: the grid that fits the window, the rows that changed, and what a key and the wheel do.
 #
-# Co-compiled after the engine, the renderer, input/keymap.cyr, pty.cyr and ui.cyr; main.cyr has the loop.
+# Co-compiled after the engine, the renderer, input/keymap.cyr, line_discipline.cyr, pty.cyr and ui.cyr; main.cyr has
+# the loop.
 
 # kashi's built-in VGA cell is 8x16.
 var PUKA_CELL_W = 8;
@@ -13,12 +14,19 @@ var puka_wheel = 0;        # what of the wheel's next detent has come so far, in
 var puka_bare = 1;         # 1 when the window has pixels nobody painted: a new size, or none shown yet
 var puka_shown = 0;        # frames the desktop has taken
 
-# A window for `rows` by `cols` cells, or 0; cyl_error_text says why. The desktop may give it another size at once.
+# What puka asks a window for.
 # ⛔ CYL_KEEP: only the rows that changed are drawn, so a buffer has to have the last frame in it.
+# ⛔ CYL_CHORDS: what runs in a terminal has a use for every key with Ctrl, and aethersafha sends them only to a window
+# that asks. Tab, Q and F2 to F10 with Ctrl it keeps for itself. On Wayland they come in any case.
+const PUKA_WIN_ASKS = CYL_KEEP | CYL_CHORDS;
+
+# A window for `rows` by `cols` cells, or 0; cyl_error_text says why. The desktop may give it another size at once.
+# ⚠ CYL_CHORDS has the desktop make the window here and not with the first frame, and aethersafha waits 10 seconds for
+# that one. So whatever comes between the two has to be quick.
 # ⛔ One cell is the smallest: the grid is never smaller, and what is drawn is whole cells.
 fn puka_win_open(rows, cols): i64 {
     return puka_win_is(cyl_open(CYL_ANY, "puka", "puka", cols * PUKA_CELL_W, rows * PUKA_CELL_H,
-        PUKA_CELL_W, PUKA_CELL_H, CYL_KEEP));
+        PUKA_CELL_W, PUKA_CELL_H, PUKA_WIN_ASKS));
 }
 # The window `win` is puka's from here on, with nothing painted in it.
 fn puka_win_is(win): i64 {
@@ -37,7 +45,13 @@ fn puka_win_cols(win): i64 { return cyl_width(win) / PUKA_CELL_W; }
 fn puka_win_resize(win): i64 {
     if (cyl_resize(win) < 0) { return 0 - 1; }
     puka_bare = 1;
+    # ⛔ The line being typed on agnos goes off the screen for it and is written again behind its prompt: the grid wraps
+    # nothing anew, and at the new width an erase would look for the line's wrapped part in the wrong cells. On Linux
+    # that line is the kernel's or the shell's, and there is none here.
+    var end = ld_pending_len();
+    var typed = ld_unshow(0, end);
     term_resize(puka_win_rows(win), puka_win_cols(win));      # marks every row dirty
+    ld_show(end - typed, typed);
     if (fb_resize() < 0) { puka__say("puka: fb refit FAILED after resize\n", 35); }
     # The sizes are the grid's, because term_resize may have taken less than there is room for.
     pty_set_winsize(pty_master, grid_get_rows(), grid_get_cols());
@@ -66,8 +80,8 @@ fn puka_win_paint(win): i64 {
     var end = rows;
     # Scrolled back, a changed row is shown at another place, and fb_render paints them all.
     if (puka_bare == 0) { if (grid_view_off_get() == 0) {
-            while (grid_row_dirty(top) == 0) { top = top + 1; }
-            while (grid_row_dirty(end - 1) == 0) { end = end - 1; }
+            while (top < rows - 1 && grid_row_dirty(top) == 0) { top = top + 1; }
+            while (end > top + 1 && grid_row_dirty(end - 1) == 0) { end = end - 1; }
         } }
     fb_render();
     var y = top * PUKA_CELL_H;

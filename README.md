@@ -31,7 +31,9 @@ CYRIUS_DCE=1 cyrius build src/main.cyr build/puka
 On Linux that is a Wayland window, or one in aethersafha where `$SETU_SOCKET` names it. With no desktop, or with
 `--demo`, it drives a canned byte stream through the pipeline and prints the grid.
 
-Shift+PageUp and Shift+PageDown, and the wheel, go through what has scrolled off.
+Shift+PageUp and Shift+PageDown, and the wheel, go through what has scrolled off. Keys with Ctrl go to the program in the
+terminal; aethersafha keeps Ctrl+Tab, Ctrl+Q and Ctrl+F2 to Ctrl+F10 for itself. On AGNOS puka edits the line that is typed, with
+Backspace, Ctrl+U and Ctrl+W, and Ctrl+C, Ctrl+D, Ctrl+Z and Ctrl+L do nothing there yet.
 
 `cyrius test` runs every `tests/*.tcyr`.
 

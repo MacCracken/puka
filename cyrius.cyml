@@ -46,7 +46,7 @@ modules = ["src/font_data.cyr"]
 optional = true
 git = "https://github.com/MacCracken/setu.git"
 # path = "../setu"
-tag = "0.10.0"
+tag = "0.13.0"
 modules = ["dist/setu.cyr"]
 
 # aethersafha's clipboard, for cylander. puka does not copy or paste yet.
@@ -68,5 +68,5 @@ modules = ["dist/dhancha.cyr"]
 optional = true
 git = "https://github.com/MacCracken/cylander.git"
 # path = "../cylander"
-tag = "0.2.1"
+tag = "0.4.1"
 modules = ["dist/cylander.cyr"]

@@ -28,16 +28,25 @@ fn wt_heard(): i64 {
     return setu_msg_kind(wt_msg);
 }
 
-# What the program in the terminal has been sent is `expected`.
-fn wt_typed(expected, name): i64 {
+# What the program in the terminal has been sent is `expected`, or the `want` bytes of it where one is 0.
+fn wt_typed(expected, name): i64 { return wt_typed_n(expected, strlen(expected), name); }
+fn wt_typed_n(expected, want, name): i64 {
     var got[64];
     var n = 0;
     if (fd_wait_ready(wt_child, 0, 0) == 1) { n = file_read(wt_child, &got, 64); }
-    assert_eq(n, strlen(expected), name);
-    if (n != strlen(expected)) { return 0; }
+    assert_eq(n, want, name);
+    if (n != want) { return 0; }
     return assert_eq(memeq(&got, expected, n), 1, name);
 }
 fn wt_key(usage, down): i64 { return setu_send(wt_desk, setu_input_key(1, usage, down)); }
+
+# A key with Ctrl, and with what `more` says besides, as the desktop tells it: every event says what is held after it.
+fn wt_ctrl(usage, more): i64 {
+    wt_key(0xE0, SETU_KEY_DOWN | SETU_KEY_CTRL);
+    wt_key(usage, SETU_KEY_DOWN | SETU_KEY_CTRL | more);
+    wt_key(usage, SETU_KEY_CTRL | more);
+    return wt_key(0xE0, 0);
+}
 
 fn wt_open(): i64 {
     sys_unlink(WT_PATH);
@@ -47,15 +56,26 @@ fn wt_open(): i64 {
     wt_desk = setu_accept(l);
     sys_close(l);
     sys_unlink(WT_PATH);
+    wt_msg = setu_msg_new();
+    setu_send(wt_desk, setu_caps_into(wt_msg, 1, SETU_CAP_CHORDS));
     setu_send(wt_desk, setu_surface_created(1));
-    wt_win = puka_win_is(cyl_open_over(CYL_SETU, c, "puka", "puka", 640, 384, PUKA_CELL_W, PUKA_CELL_H, CYL_KEEP));
+    wt_win = puka_win_is(cyl_open_over(CYL_SETU, c, "puka", "puka", 640, 384, PUKA_CELL_W, PUKA_CELL_H,
+        PUKA_WIN_ASKS));
     var ends[8];
     sys_pipe(&ends);
     wt_child = load32(&ends);
     pty_master = load32(&ends + 4);
-    wt_msg = setu_msg_new();
     wt_bytes = alloc(32);
     return wt_win;
+}
+
+fn t_open(): i64 {
+    test_group("window — what it asks the desktop for");
+    assert_eq(wt_heard(), SETU_CREATE_SURFACE, "a surface");
+    var asks = setu_msg_arg(wt_msg, 2);
+    assert_eq(asks & SETU_SURF_CHORDS, SETU_SURF_CHORDS, "⭐ with the keys with Ctrl");
+    assert_eq(asks & SETU_SURF_CLIPBOARD, 0, "and not with the clipboard, which puka does not use yet");
+    return assert_eq(cyl_has(wt_win, CYL_HAS_CTRL), 1, "this desktop has them");
 }
 
 fn t_paint(): i64 {
@@ -65,8 +85,7 @@ fn t_paint(): i64 {
     term_init(24, 80);
     fb_init(PUKA_CELL_W, PUKA_CELL_H);
     assert_eq(puka_win_paint(wt_win), 1, "a frame went out");
-    assert_eq(wt_heard(), SETU_CREATE_SURFACE, "the desktop is asked for a surface");
-    assert_eq(wt_heard(), SETU_ATTACH, "given the pixels");
+    assert_eq(wt_heard(), SETU_ATTACH, "the desktop is given the pixels");
     assert_eq(wt_heard(), SETU_COMMIT, "and told to show them");
     assert_eq(wt_px(639, 383), 0xFF000000, "the last pixel is black, and opaque");
     assert_eq(puka_win_paint(wt_win), 0, "nothing changed, so nothing is painted");
@@ -120,6 +139,16 @@ fn t_resize(): i64 {
     assert_eq(cyl_width(wt_win), 8, "⛔ a window smaller than a cell is one cell");
     assert_eq(cyl_height(wt_win), 16, "...and never less, because whole cells are what is drawn");
     assert_eq(puka_win_paint(wt_win), 1, "and it is painted");
+    # ⛔ Lower, with the cursor in the middle of the screen: the lines above it go to history. For as long as 0.7.5 and
+    # 0.7.6 that left marks below the grid, and the next frame looked for the changed row without end.
+    wt_size(640, 384);
+    term_feed_str("\x1b[16;1H$ ");
+    puka_win_paint(wt_win);
+    wt_size(640, 160);
+    assert_eq(grid_cursor_row(), 9, "a lower window keeps the line with the cursor");
+    assert_eq(puka_win_paint(wt_win), 1, "it is painted");
+    assert_eq(grid_any_dirty(), 0, "⛔ and then there is nothing more to paint");
+    assert_eq(puka_win_paint(wt_win), 0, "...so no frame follows");
     # More than the grid can have: what is left over is black.
     setu_send(wt_desk, setu_configure(1, 3900, 40, 0));
     puka_events(wt_win, wt_bytes);
@@ -141,11 +170,11 @@ fn t_keys(): i64 {
     puka_events(wt_win, wt_bytes);
     wt_typed("a", "a press types, and a release does not");
     # ⭐ Until cylander kept the modifiers, puka on aethersafha typed no capital and no '|'.
-    wt_key(0xE1, 1);
-    wt_key(0x04, 1);
-    wt_key(0x04, 0);
-    wt_key(0x31, 1);
-    wt_key(0x31, 0);
+    wt_key(0xE1, 1 | SETU_KEY_SHIFT);
+    wt_key(0x04, 1 | SETU_KEY_SHIFT);
+    wt_key(0x04, SETU_KEY_SHIFT);
+    wt_key(0x31, 1 | SETU_KEY_SHIFT);
+    wt_key(0x31, SETU_KEY_SHIFT);
     wt_key(0xE1, 0);
     wt_key(0x05, 1);
     wt_key(0x05, 0);
@@ -180,18 +209,18 @@ fn t_keys(): i64 {
     assert_eq(grid_view_off_get(), 2, "half a detent, from a touchpad, is none yet");
     puka_win_wheel(60);
     assert_eq(grid_view_off_get(), 3, "...and with the other half one");
-    wt_key(0xE1, 1);
-    wt_key(0x4B, 1);
-    wt_key(0x4B, 0);
+    wt_key(0xE1, 1 | SETU_KEY_SHIFT);
+    wt_key(0x4B, 1 | SETU_KEY_SHIFT);
+    wt_key(0x4B, SETU_KEY_SHIFT);
     puka_events(wt_win, wt_bytes);
     assert_eq(grid_view_off_get(), 26, "Shift+PageUp is a page less one line");
-    wt_key(0x4E, 1);
-    wt_key(0x4E, 0);
+    wt_key(0x4E, 1 | SETU_KEY_SHIFT);
+    wt_key(0x4E, SETU_KEY_SHIFT);
     wt_key(0xE1, 0);
     puka_events(wt_win, wt_bytes);
     assert_eq(grid_view_off_get(), 3, "Shift+PageDown is the way back");
     wt_typed("", "and the program in the terminal hears of none of it");
-    wt_key(0xE1, 1);
+    wt_key(0xE1, 1 | SETU_KEY_SHIFT);
     wt_key(0xE1, 0);
     puka_events(wt_win, wt_bytes);
     assert_eq(grid_view_off_get(), 3, "⛔ Shift alone does not jump to the prompt");
@@ -200,6 +229,208 @@ fn t_keys(): i64 {
     puka_events(wt_win, wt_bytes);
     assert_eq(grid_view_off_get(), 0, "typing does");
     return wt_typed("a", "...and types");
+}
+
+# Tab, Q and F2 to F10.
+var wt_kept: i64[11] = {0x2B, 0x14, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43};
+
+# ⭐ The same table as on Wayland: cylander gives the same events on either desktop, and input/keymap.cyr makes the
+# bytes.
+fn t_ctrl(): i64 {
+    test_group("window — keys with Ctrl");
+    LD_OWNED_HERE = 0;
+    wt_ctrl(0x06, 0);
+    wt_ctrl(0x07, 0);
+    wt_ctrl(0x1D, 0);
+    wt_ctrl(0x0F, 0);
+    wt_ctrl(0x18, 0);
+    wt_ctrl(0x1A, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("\x03\x04\x1a\x0c\x15\x17", "⭐ Ctrl+C, D, Z, L, U and W are their control bytes");
+    wt_ctrl(0x4F, 0);
+    wt_ctrl(0x50, 0);
+    wt_ctrl(0x52, 0);
+    wt_ctrl(0x51, SETU_KEY_SHIFT);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("\x1b[1;5C\x1b[1;5D\x1b[1;5A\x1b[1;6B", "Ctrl with the arrows, and with Shift besides");
+    wt_ctrl(0x2C, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_typed_n("\x00", 1, "Ctrl+Space is the byte 0");
+    wt_ctrl(0x2F, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("\x1b", "Ctrl+[ is Esc");
+    # ⚠ Not copy and paste: puka has none yet, and a terminal has no other bytes for these.
+    wt_ctrl(0x06, SETU_KEY_SHIFT);
+    wt_ctrl(0x19, SETU_KEY_SHIFT);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("\x03\x16", "Ctrl+Shift+C and V are Ctrl+C and V");
+    wt_key(0x06, SETU_KEY_DOWN | SETU_KEY_CTRL);
+    wt_key(0x06, 0);
+    wt_key(0x06, SETU_KEY_DOWN);
+    wt_key(0x06, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("\x03c", "a Ctrl that went down elsewhere counts, as long as the keys say so");
+
+    test_group("window — the keys with Ctrl that the desktop keeps");
+    # It sends nothing of them but Ctrl's own way down and up. Where Ctrl goes up first, the key's release may come.
+    var i = 0;
+    while (i < 11) {
+        wt_key(0xE0, SETU_KEY_DOWN | SETU_KEY_CTRL);
+        wt_key(0xE0, 0);
+        wt_key(wt_kept[i], 0);
+        i = i + 1;
+    }
+    var ev[72];
+    var used = 0;
+    i = 0;
+    while (cyl_next(wt_win, &ev) == 1) {
+        if (cyl_event_kind(&ev) == CYL_EV_KEY) { i = i + 1; used = used + puka_win_key(&ev, wt_bytes); }
+    }
+    assert_eq(i, 33, "all of it came");
+    assert_eq(used, 0, "⛔ Ctrl+Tab, Ctrl+Q and Ctrl+F2 to F10 are no keys to puka");
+    return wt_typed("", "...and none is for the program");
+}
+
+# What is on row `r`, without the blanks at its end.
+fn wt_row_is(r, want, name): i64 {
+    var got[512];
+    var n = term_render_row_trim(r, &got, 512);
+    assert_eq(n, strlen(want), name);
+    if (n != strlen(want)) { return 0; }
+    return assert_eq(memeq(&got, want, n), 1, name);
+}
+fn wt_type(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        var c = load8(s + i);
+        var usage = 0x2C;                          # a blank, or a small letter
+        if (c != 0x20) { usage = c - 0x61 + 0x04; }
+        wt_key(usage, 1);
+        wt_key(usage, 0);
+        i = i + 1;
+    }
+    return puka_events(wt_win, wt_bytes);
+}
+# The program in the terminal prints, by the way that pty_pump has for it on agnos.
+fn wt_prints(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) { ld_out_feed(load8(s + i)); i = i + 1; }
+    return i;
+}
+fn wt_cursor_is(row, col, name): i64 {
+    return assert_eq(grid_cursor_row() * 1000 + grid_cursor_col(), row * 1000 + col, name);
+}
+fn wt_size(w, h): i64 {
+    setu_send(wt_desk, setu_configure(1, w, h, 0));
+    return puka_events(wt_win, wt_bytes);
+}
+
+# The line that puka edits itself, as it does on agnos, where no kernel does it.
+fn t_line(): i64 {
+    test_group("window — the line that is typed on agnos");
+    LD_OWNED_HERE = 1;
+    ld_init();
+    term_init(24, 80);
+    term_feed_str("> ");
+    wt_type("one two");
+    wt_ctrl(0x1A, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_row_is(0, "> one", "Ctrl+W takes the word off the screen");
+    wt_ctrl(0x06, 0);
+    wt_ctrl(0x4F, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_row_is(0, "> one", "⛔ Ctrl+C and Ctrl+Right are refused, and show nothing");
+    wt_typed("", "the program has heard nothing so far");
+    wt_key(0x28, 1);
+    wt_key(0x28, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("one \n", "⭐ and with Enter it gets the line as it stands there");
+    term_feed_str("> ");
+    wt_type("rm all of it");
+    wt_ctrl(0x18, 0);
+    wt_type("echo ok");
+    wt_row_is(1, "> echo ok", "Ctrl+U takes the line");
+    wt_key(0x28, 1);
+    wt_key(0x28, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_typed("echo ok\n", "⭐ and the next one runs alone");
+
+    test_group("window — typed on agnos while a program runs");
+    term_init(24, 80);
+    wt_prints("> ");
+    wt_type("abc");
+    wt_prints("\ndone\n[ASSIST] > ");
+    wt_ctrl(0x18, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_row_is(2, "[ASSIST] >", "⛔ Ctrl+U leaves the prompt whole that came after the line");
+    wt_cursor_is(2, 11, "...with the cursor behind it");
+    wt_type("make ");
+    wt_prints("\none\ntwo\n");
+    wt_size(960, 384);
+    wt_cursor_is(5, 0, "⛔ a new size does not move the cursor up to the end of what was printed last");
+    wt_ctrl(0x1A, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_prints("three\n");
+    wt_row_is(4, "two", "...nor does Ctrl+W");
+    wt_row_is(5, "three", "so the next line of output has a row of its own");
+    wt_size(640, 384);
+    wt_typed("", "the program heard nothing of it");
+
+    test_group("window — a new size while a line is typed on agnos");
+    term_init(24, 80);
+    term_feed_str("before\r\n> ");
+    var i = 0;
+    while (i < 10) { wt_type("abcdefgh i"); i = i + 1; }
+    assert_eq(grid_cursor_row(), 2, "a hundred characters wrap at 80 columns");
+    wt_size(960, 384);
+    assert_eq(grid_get_cols(), 120, "the window gets wider");
+    assert_eq(grid_cursor_row(), 1, "⭐ the line stands on one row");
+    assert_eq(grid_cursor_col(), 102, "...whole");
+    wt_row_is(2, "", "...and nothing of it where it was");
+    wt_size(480, 384);
+    assert_eq(grid_cursor_row(), 2, "narrower, it wraps again");
+    assert_eq(grid_cursor_col(), 42, "...at 60 columns");
+    wt_size(640, 384);
+    wt_ctrl(0x18, 0);
+    puka_events(wt_win, wt_bytes);
+    wt_row_is(0, "before", "⭐ Ctrl+U then takes all of it, and nothing else");
+    wt_row_is(1, ">", "...");
+    wt_row_is(2, "", "...");
+    wt_row_is(3, "", "...");
+    # A program that has gone elsewhere with the cursor: what stands there is not the line.
+    wt_type("abc");
+    wt_prints("\x1b[10;10Hxyz");
+    wt_size(960, 384);
+    wt_row_is(9, "         xyz", "⛔ a new size touches nothing that the program printed");
+    wt_row_is(1, "> abc", "...and the line stays where it is");
+    ld_init();
+    wt_size(640, 384);
+    LD_OWNED_HERE = 0;
+    return wt_typed("", "the program heard nothing of it");
+}
+
+# What puka says goes to whoever started it.
+fn t_say(): i64 {
+    test_group("window — a launcher that does not listen");
+    var ends[8];
+    var junk[4096];
+    var out = sys_dup(1);
+    sys_pipe(&ends);
+    sys_dup2(load32(&ends + 4), 1);
+    var said = puka__say("one", 3);
+    sys_fcntl(1, 4, 0x800);                        # F_SETFL, O_NONBLOCK: fill it
+    while (sys_write(1, &junk, 4096) > 0) {}
+    var full = puka__say("two", 3);
+    sys_close(load32(&ends));
+    signal_ignore(SIGPIPE);                        # so that a fault here fails a check and not the whole test
+    var alone = puka__say("three", 5);
+    signal_default(SIGPIPE);
+    sys_dup2(out, 1);
+    sys_close(out);
+    sys_close(load32(&ends + 4));
+    assert_eq(said, 3, "a line is written where it is taken");
+    assert_eq(full, 0, "⛔ one that reads nothing does not stop the terminal");
+    return assert_eq(alone, 0, "⛔ and one that has ended does not take it along");
 }
 
 fn t_end(): i64 {
@@ -221,9 +452,13 @@ fn wt_main(): i64 {
         assert(1, "skipped");
         return assert_summary();
     }
+    t_open();
     t_paint();
     t_resize();
     t_keys();
+    t_ctrl();
+    t_line();
+    t_say();
     t_end();
     #endif
     #ifndef CYRIUS_TARGET_LINUX

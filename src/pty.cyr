@@ -13,8 +13,13 @@
 # Child spawn uses explicit argv (never a shell string) — no command
 # injection surface (SECURITY.md / CLAUDE rule).
 
-# The most a single pty_pump will consume. A child that never stops writing must not starve the loop.
+# The most a single pty_pump will consume, in bytes and in milliseconds. A child that never stops writing must not
+# starve the loop.
+# ⛔ THE BYTES DO NOT SAY HOW LONG. 64 KB of `CSI 65535 b` are 6 seconds in an 80x24 window and 90 in one of 240x67,
+# and a program that prints a short line every half a millisecond needs 3 for them. Nothing is painted meanwhile, and
+# no key is heard, Ctrl+C included.
 var PTY_PUMP_MAX = 65536;
+var PTY_PUMP_MS = 100;
 var pty_gone = 0;            # 1 once pty_pump has seen the child's end close
 
 # 1 once the child's end of the terminal has closed: the shell exited.
@@ -145,11 +150,23 @@ fn pty_open(): i64 {
     return m;
 }
 
+# 1 when the environment's entry at `at` is that of `name`, which has its '=' behind it.
+fn pty__env_is(at, name): i64 {
+    var i = 0;
+    while (load8(name + i) != 0) {
+        if (load8(at + i) != load8(name + i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
 # Build the child's envp from the parent environment, inheriting every variable
 # EXCEPT TERM (which puka owns — it advertises xterm-256color, not whatever
-# launched puka). Reads /proc/self/environ (NUL-separated KEY=VALUE) into
-# pty_env_buf, records an in-place pointer per entry into pty_env_ptrs, appends
-# our TERM, NULL-terminates, and returns &pty_env_ptrs for execve. Called in the
+# launched puka) and WAYLAND_SOCKET, which names a connection made for puka
+# alone: a program that finds it opens no other.
+# Reads /proc/self/environ (NUL-separated KEY=VALUE) into pty_env_buf, records
+# an in-place pointer per entry into pty_env_ptrs, appends our TERM,
+# NULL-terminates, and returns &pty_env_ptrs for execve. Called in the
 # child after fork (its /proc/self/environ is the inherited parent env). Linux.
 # A child with no HOME/PATH/SHELL is why .zshrc/starship never loaded.
 fn pty__build_child_env(): i64 {
@@ -178,14 +195,11 @@ fn pty__build_child_env(): i64 {
         }
         if (end >= n) { pos = n; }                     # ⛔ unterminated tail — drop it, do not publish
         else {
-            # Each entry starts at `pos` and is NUL-terminated by /proc. Drop TERM=.
-            var is_term = 0;
-            if (load8(&pty_env_buf + pos) == 0x54 && load8(&pty_env_buf + pos + 1) == 0x45 &&
-              load8(&pty_env_buf + pos + 2) == 0x52 && load8(&pty_env_buf + pos + 3) == 0x4D &&
-              load8(&pty_env_buf + pos + 4) == 0x3D) { is_term = 1; }
-            if (is_term == 0) {
+            # Each entry starts at `pos` and is NUL-terminated by /proc.
+            var at = &pty_env_buf + pos;
+            if (pty__env_is(at, "TERM=") == 0 && pty__env_is(at, "WAYLAND_SOCKET=") == 0) {
                 if (np < 125) {                        # leave room for TERM + NULL
-                    store64(&pty_env_ptrs + np * 8, &pty_env_buf + pos);
+                    store64(&pty_env_ptrs + np * 8, at);
                     np = np + 1;
                 }
             }
@@ -207,6 +221,14 @@ fn pty_spawn(path, arg1, arg2, rows, cols): i64 {
     if (pid < 0) { return 0 - 1; }
     if (pid == 0) {
         # ---- child ----
+        # ⛔ Every signal starts as the system has it. An ignored one is handed on by execve, and a shell script starts
+        # what it puts into the background with SIGINT ignored: Ctrl+C then did nothing in a puka opened that way.
+        # SIGKILL and SIGSTOP are among them and cannot be set, which is no error here.
+        var sig = 1;
+        while (sig < 32) { signal_default(sig); sig = sig + 1; }
+        var held: i64[1];                                     # one that is held back is handed on as well
+        held[0] = 0;
+        sys_sigprocmask(2, &held, 0);                         # SIG_SETMASK
         sys_setsid();
         # The master goes first. If puka was launched with stdout closed the master IS fd 1, and
         # closing it after the dup2 calls below would take the child's stdout with it.
@@ -237,23 +259,26 @@ fn pty_spawn(path, arg1, arg2, rows, cols): i64 {
 
 # Pump the master into the terminal: read available bytes, feed each through term_feed(). Bounded:
 # stops when the child is gone, after `max_idle` consecutive empty (EAGAIN) polls (each ~1ms), or at
-# PTY_PUMP_MAX bytes. That last one matters: a child that never stops writing (`yes`) resets the idle
+# PTY_PUMP_MAX bytes or PTY_PUMP_MS. These matter: a child that never stops writing (`yes`) resets the idle
 # count on every read, and without a cap the caller would never repaint, answer the compositor, or
 # deliver Ctrl-C. Returns bytes consumed.
+# ⚠ The time is looked at between two reads, so a read is small.
 fn pty_pump(max_idle): i64 {
     if (pty_master <= 0) { return 0; }
-    var buf[1024];
+    var buf[256];
+    var until = clock_now_ms() + PTY_PUMP_MS;
     var total = 0;
     var idle = 0;
     var go = 1;
     while (go == 1) {
         if (total >= PTY_PUMP_MAX) { return total; }
-        var n = file_read(pty_master, &buf, 1024);
+        var n = file_read(pty_master, &buf, 256);
         if (n > 0) {
             var i = 0;
             while (i < n) { term_feed(load8(&buf + i)); i = i + 1; }
             total = total + n;
             idle = 0;
+            if (clock_now_ms() >= until) { go = 0; }
         } else {
             # Every slave fd is closed: Linux reports that as -EIO on the master, not as 0.
             if (n == 0) { pty_gone = 1; go = 0; }
@@ -387,9 +412,10 @@ fn pty_pump(max_idle): i64 {
     # ⛔ STACK, NOT `alloc` — THIS IS THE PER-FRAME PATH. `src/main.cyr` calls `pty_pump(2)` once per
     # frame, and this allocated 128 B on every one of those calls with an allocator that has no free:
     # ~7.7 KB/s at 60 fps, unbounded for the life of the terminal. The Linux arm above already uses a
-    # function-local `var buf[1024]`; this arm reached for the heap for no reason the code gives.
+    # function-local buffer; this arm reached for the heap for no reason the code gives.
     # A function-local `var buf[128]` is 128 BYTES (genesis CLAUDE.md), matching the recv cap below.
     var buf[128];
+    var until = clock_now_ms() + PTY_PUMP_MS;
     var total = 0;
     var idle = 0;
     var go = 1;
@@ -414,6 +440,7 @@ fn pty_pump(max_idle): i64 {
             }
             total = total + n;
             idle = 0;
+            if (clock_now_ms() >= until) { go = 0; }
         }
         else {
             # ⛔ PEER_GONE IS EOF; WOULD_BLOCK IS "NOT YET". Collapsing them would either hang on a

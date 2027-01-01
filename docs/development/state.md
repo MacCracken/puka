@@ -5,13 +5,18 @@
 
 ## Version
 
-**0.7.6** (2026-12-30) is the last release — see [`../../CHANGELOG.md`](../../CHANGELOG.md). Release narrative belongs
+**0.8.0** (2026-12-31) is the last release — see [`../../CHANGELOG.md`](../../CHANGELOG.md). Release narrative belongs
 there, not here.
+
+puka asks aethersafha for the keys with Ctrl (`CYL_CHORDS`; aethersafha 0.20.0 sends them), and edits the line that is typed on agnos with
+Ctrl+U and Ctrl+W. Ctrl+C, D, Z and L are still refused on agnos; what each needs is under "Needed from other repos" in
+[`roadmap.md`](roadmap.md). The P(-1) pass before this minor: [`../audit/2026-12-31-audit.md`](../audit/2026-12-31-audit.md), 10 findings, 9 repaired.
+⛔ One of them hangs 0.7.5 and 0.7.6 when a window is made lower. The sections **Source**, **Tests** and **Dep gaps** below are of 2026-12-31.
 
 The window is [cylander](https://github.com/MacCracken/cylander)'s, and
 `build/puka` runs on aethersafha and on Wayland alike ([ADR-0006](../adr/0006-one-window-through-cylander.md)). Both window
 backends, the Wayland program and the console edges are gone. What the sections below measure without a
-date is of 0.7.5, and 0.7.6 changed the release and not the program: it has `puka-agnos` too. What they date to 2026-12-24 is 0.7.4's.
+date is of 0.7.5. What they date to 2026-12-24 is 0.7.4's.
 
 0.7.4 before it moved to cyrius 6.7.24 and each dependency's latest tag, and the license to AGPL-3.0-only. On agnos a
 program in puka now learns the size of its window. A resize the compositor could not take yet is shown once it
@@ -131,33 +136,33 @@ shared buffer holds at most 2 MB where there is no GPU, as in QEMU. Not run on i
 
 ## Source
 
-Line counts of 2026-12-29. The data flow is in [`../architecture/overview.md`](../architecture/overview.md).
+Line counts of 2026-12-31. The data flow is in [`../architecture/overview.md`](../architecture/overview.md).
 
 | file | lines | what |
 |---|---:|---|
 | `src/parser.cyr` | 364 | VT parser, Williams state machine. Pure: one byte in, one typed event out. |
 | `src/unicode.cyr` | 198 | UTF-8 decode and encode (maximal subpart), `char_width`. |
-| `src/grid.cyr` | 649 | the screen, the single source of truth: cells, cursor, scroll region, tabs, scrollback ring, alt screen, per-row damage. `GRID_MAX_COLS=480`, `GRID_MAX_ROWS=144`. |
-| `src/terminal.cyr` | 740 | VT semantics: parser events to grid mutations, saved cursors, modes, resize. |
-| `src/pty.cyr` | 469 | PTY and child spawn, explicit argv. Linux and agnos arms, the shared 64 KiB pump cap, child-exit state. |
-| `src/line_discipline.cyr` | 197 | echo and line editing on agnos, which has no kernel tty layer. |
+| `src/grid.cyr` | 669 | the screen, the single source of truth: cells, cursor, scroll region, tabs, scrollback ring, alt screen, per-row damage. `GRID_MAX_COLS=480`, `GRID_MAX_ROWS=144`. |
+| `src/terminal.cyr` | 763 | VT semantics: parser events to grid mutations, saved cursors, modes, resize. |
+| `src/pty.cyr` | 496 | PTY and child spawn, explicit argv. Linux and agnos arms, the shared pump cap of 64 KiB and 100 ms, child-exit state. |
+| `src/line_discipline.cyr` | 254 | echo and line editing (Backspace, Ctrl+U, Ctrl+W) on agnos, which has no kernel tty layer. |
 | `src/input.cyr` | 242 | key and paste encoding. Pure. |
 | `src/input/keymap.cyr` | 108 | Linux keycode + modifiers to child bytes, US layout. Pure. |
 | `src/render/fb.cyr` | 387 | grid to RGB: colour resolution, glyphs through kashi's Unicode lookup, cursor, damage. |
 | `src/render/pixfmt.cyr` | 27 | RGB to XRGB8888, for a program that embeds the engine. |
 | `src/render/atlas.cyr` | 64 | kashi glyphs as an RGBA8 coverage texture, for the 0.9.x GPU pass. |
 | `src/ui.cyr` | 89 | the dhancha widget tree the window is built from. |
-| `src/window.cyr` | 113 | puka's side of cylander's window: sizes in cells, the rows that changed, keys, the wheel. |
+| `src/window.cyr` | 127 | puka's side of cylander's window: sizes in cells, the rows that changed, keys, the wheel. |
 | `src/platform/gpu/gpu.cyr` | 171 | the `pgpu_*` seam over mabda. In no entry point until 0.9.0. |
-| `src/main.cyr` | 317 | **the release binary:** the terminal, falling back to the demo when there is no desktop. |
+| `src/main.cyr` | 333 | **the release binary:** the terminal, falling back to the demo when there is no desktop. |
 | `src/test.cyr` | 11 | the `[build] test` entry. Asserts nothing. |
 | `programs/engine_reach.cyr` | 24 | CI's gate on `dist/puka.cyr`. |
 | `programs/gpu_probe.cyr` | 163 | GPU render and readback probe. |
-| `programs/gpu_win_probe.cyr` | 92 | GPU to window probe. |
+| `programs/gpu_win_probe.cyr` | 95 | GPU to window probe. |
 | `programs/pty_demo.cyr` | 58 | headless PTY demo. |
 | `programs/fb_demo.cyr` | 59 | framebuffer demo, writes a PPM. |
 | `programs/input_demo.cyr` | 74 | input encoder demo. |
-| **total** | **4616** | |
+| **total** | **4776** | |
 
 `src/grid.cyr` additionally owns the **per-row damage bitset** (`grid_dirty_rows`),
 marked at every write chokepoint and consumed by the renderer
@@ -165,17 +170,20 @@ marked at every write chokepoint and consumed by the renderer
 
 ## Tests
 
-**777 assertions, all green** (`cyrius test`), across 19 `.tcyr` files. Re-counted 2026-12-29. The
+**968 assertions, all green** (`cyrius test`), across 19 `.tcyr` files. Re-counted 2026-12-31. The
 runner's closing line counts files, and since cyrius 6.6.17 it also runs the `[build] test` entry, `src/test.cyr`, which
 asserts nothing.
 
-- VT behaviour checked against a real terminal: `vt_semantics.tcyr` (86). Every expected value was compared
+- VT behaviour checked against a real terminal: `vt_semantics.tcyr` (91). Every expected value was compared
   with kitty's parser, and the last group pins where puka deliberately differs.
-- Screen edges: `screen_edges.tcyr` (21): glyph lookup, resize, the alt screen, the viewport, and that a present
+- Screen edges: `screen_edges.tcyr` (33): glyph lookup, resize, the alt screen, the viewport, and that a present
   allocates nothing.
-- The whole terminal: `terminal_window.tcyr` (11). `src/main.cyr`'s loop runs in a child process against
+- The whole terminal: `terminal_window.tcyr` (22). `src/main.cyr`'s loop runs in a child process against
   a compositor in the test, which stops reading during a run of resizes. The last size still arrives, the program in
-  the terminal learns it, and closing the window ends the terminal cleanly. Linux-only, skip-clean.
+  the terminal learns it, and closing the window ends the terminal cleanly. A second run has a compositor that sends the keys with
+  Ctrl: a held key goes on being typed though nothing else wakes the loop, and Ctrl+C ends the program in the terminal. That program
+  reports what it has from puka: no signal held back, nothing open, and no connection's name. Nobody reads what puka says in either run.
+  Linux-only, skip-clean.
 - A host's memory: `alloc_scope.tcyr` (10, new at 0.7.4). The engine runs inside `alloc_push`, and the scrollback and
   both screens outlive the scope.
 
@@ -188,15 +196,18 @@ asserts nothing.
   `ui.tcyr` (14), `engine_bundle.tcyr` (11 — drives `dist/puka.cyr` as a consumer
   would, with no PTY, window or app code).
 - I/O edge: `input.tcyr` (80 — byte-exact, `vt_feed` round-trips, paste), `keymap.tcyr` (54),
-  `line_discipline.tcyr` (49), `pty.tcyr` (11) + `input_pty.tcyr` (2, real PTY echo — both
-  skip-clean), `puka.tcyr` (2 smoke).
-- Window edge: `window.tcyr` (57), over a real setu connection with the test as the desktop: an echoed character touches
+  `line_discipline.tcyr` (140, with 400 random lines after which the screen has to show what the program gets, and 400 more with a
+  program that prints in between), `pty.tcyr` (13) + `input_pty.tcyr` (2, real PTY echo — both skip-clean), `puka.tcyr` (2 smoke).
+- Window edge: `window.tcyr` (127), over a real setu connection with the test as the desktop: an echoed character touches
   one row of the window, a size that is not whole cells has a black margin, Shift, function keys and a held key type, the
-  wheel and Shift+PageUp go through what has scrolled off. Linux-only, skip-clean. cylander tests the Wayland half.
+  wheel and Shift+PageUp go through what has scrolled off, the keys with Ctrl are their bytes, and the line that puka edits on agnos
+  is typed, erased and resized. Linux-only, skip-clean. cylander tests the Wayland half.
 - **`tests/puka.fcyr` — the fuzz harness, real since 0.6.22.** Drives `term_feed` (the whole
   untrusted path) with ~820,000 adversarial bytes: 16 targeted sequences plus 400 rounds of
-  fixed-seed pseudo-random and escape-biased noise, asserting grid invariants after each.
-  **1,297 assertions**, green under `cyrius fuzz` and `cyrius fuzz --poison`. Since cyrius 6.6.18
+  fixed-seed pseudo-random and escape-biased noise, asserting grid invariants after each. Since 2026-12-31 also with 200,000
+  whole and broken sequences, texts and new sizes, 2.3 MB, and a look at every cell after each: the cursor and the margins
+  inside the grid, both halves of every wide character, no mark below the grid.
+  **1,298 assertions**, green under `cyrius fuzz` and `cyrius fuzz --poison`. Since cyrius 6.6.18
   `--poison` covers `alloc()`: a one-byte overwrite added to the harness fails it, and plain
   `cyrius fuzz` does not catch that overwrite (checked 2026-11-06). ⛔ It was a stub that fuzzed
   nothing until 0.6.22. ⚠ `cyrius fuzz --bounds` passes and checks nothing here: `src/` has no typed
@@ -212,7 +223,9 @@ asserts nothing.
 
 - **Large static data warning** (9,933,160 B at 0.7.4, 1,147,560 B at 0.7.3): the scrollback is 7.68 MB of it, and the two screens 1.1 MB each. The other screen and the scrollback were allocated on first use until 0.7.4, which a host that bounds the engine's memory could take back. Static data adds nothing to the file. Linux gives it memory when it is first touched, and agnos when the program starts; agnos refuses a program with more than 32 MB. Pixel and present buffers are heap or memfd, and grow geometrically since 0.7.3.
 - **A character kashi has no cell for draws blank**, and that includes every wide CJK glyph: its built-in fonts cover CP437 and, since 1.4.0, the dashes, curly quotes, arrows, check marks and heavy box lines that programs print most. A width-2 cell paints its background but no glyph until a wider font (PSF/runtime-loaded or `rekha`) lands. The grid/width handling is already correct.
-- **Deferred by the 0.7.3 audit:** short writes to the PTY master on a large paste (D-12, 0.8.2). Its other item, key repeat
+- **Deferred by the audit before 0.8.0:** one read of 256 bytes of the costliest sequence is still a third of a second in a window of
+  240x67 (E-10).
+- **Deferred by the 0.7.3 audit:** short writes to the PTY master on a large paste (D-12, 0.8.5). Its other item, key repeat
   on Wayland (D-10), came with cylander.
 - **Not done yet, by release:** see [`roadmap.md`](roadmap.md).
 
@@ -225,9 +238,9 @@ Why each is declared the way it is, and why mabda is not:
 | dep | pin | modules | note |
 |---|---|---|---|
 | **kashi** | `1.5.0` | `src/font_data.cyr` | the **freestanding** core only, the same core the agnos kernel and dhancha consume. Built-in VGA 8×16 / CGA 8×8 / VGA 9×16: CP437 and 46 cells past it. [ADR 0004](../adr/0004-kashi-freestanding-core-over-library-face.md). |
-| **setu** | `0.10.0` | `dist/setu.cyr` | the AGNOS display protocol and its client, which cylander calls. |
+| **setu** | `0.13.0` | `dist/setu.cyr` | the AGNOS display protocol and its client, which cylander calls. |
 | **takhti** | `0.1.0` | `dist/takhti.cyr` | aethersafha's clipboard, which cylander calls. puka does not copy or paste yet. |
-| **cylander** | `0.2.1` | `dist/cylander.cyr` | the window, on aethersafha and on Wayland. |
+| **cylander** | `0.4.1` | `dist/cylander.cyr` | the window, on aethersafha and on Wayland. |
 | **dhancha** | `0.14.0` | `dist/dhancha.cyr` | the widget toolkit: `src/ui.cyr` builds the canvas widget. |
 | **sadish** | `0.12.2` | *(transitive, via dhancha)* | software rasteriser. |
 | **rupa** | `0.2.2` | *(transitive, via dhancha)* | theme/design tokens. |
@@ -266,7 +279,8 @@ through it). kashi's PSF/BDF/PCF library face is available but not pulled in (AD
   filed in cyrius yet.
 - **mabda's native backend has no instanced-vertex path** *(read at 4.5.5, 2026-12-24; mabda is not declared until 0.9.0)*, which is why the 0.9.x cell pass is one full-screen pass.
 - **mabda has no public dmabuf export** *(read at 4.5.5, 2026-12-24)*. Zero-copy GPU present is after 1.0.
-- **setu carries no window title yet**, which gates 0.8.5 on aethersafha; see "Needed from other repos" in [`roadmap.md`](roadmap.md).
+- **agnos has no signal from a key and no end of file on a channel that stays open**, so Ctrl+C, Ctrl+Z and Ctrl+D are refused
+  there; see "Needed from other repos" in [`roadmap.md`](roadmap.md).
 - **A bare-framebuffer agnos console** is after 1.0. v1.0 on agnos is the aethersafha window.
 - **macOS / X11 / Windows:** no window there, in cylander or here. Cyrius builds macOS programs, and at 6.7.24 `programs/engine_reach.cyr`, which uses the whole engine bundle, compiles for macOS on x86_64 and arm64 (not run on a Mac). What is missing there is a way to open a window, which the stdlib does not have, and a PTY: `src/pty.cyr` has only stubs for it.
 
@@ -276,4 +290,4 @@ _None yet._ The v3 command center (post-v1.0) — `thoth` panes — will be the 
 
 ## Next
 
-The release of this tree, then the releases in [`roadmap.md`](roadmap.md) through 1.0.0.
+The releases in [`roadmap.md`](roadmap.md) through 1.0.0.

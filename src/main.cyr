@@ -19,7 +19,20 @@ include "src/window.cyr"
 
 var demo_buf[256];
 
-fn puka__say(s, n): i64 { return syscall(1, 1, s, n); }
+# A line for whoever started puka, or for the console on agnos.
+# ⛔ ON LINUX ONLY WHERE IT IS TAKEN AT ONCE, and dropped otherwise: there is one for every key. A launcher that held the
+# other end of a pipe here and has ended would take puka along with the next key, and the shell in it. One that reads
+# nothing would stop the window for good once the pipe is full.
+fn puka__say(s, n): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    var p[8];                                     # struct pollfd { int fd; short events, revents; }
+    store32(&p, 1);
+    store32(&p + 4, 4);                           # POLLOUT
+    syscall(SYS_POLL, &p, 1, 0);
+    if (load16(&p + 6) != 4) { return 0; }        # no room, or with it the word that nobody reads
+    #endif
+    return syscall(1, 1, s, n);
+}
 
 # Decimal print of a non-negative value, no newline. The resize line has to carry the NEW grid dims:
 # "resized" on its own proves an event arrived, not that the grid actually grew, and those are the
@@ -132,7 +145,7 @@ fn puka_input_deliver(kb, kn): i64 {
         if (act == LD_ECHO) {
             term_feed(ld_echo());
         }
-        if (act == LD_ERASE) { term_erase_prev(); }
+        if (act == LD_ERASE) { ld_unshow(ld_pending_len(), ld_erased()); }
         # ⚠ A REFUSAL IS REPORTED, ALWAYS. `puka-terminal-test.py` counts these, and a byte the
         # discipline declines is the one case where the screen and the child legitimately differ from
         # what was typed — so it must never be inferred from silence.
@@ -187,8 +200,11 @@ fn puka_events(win, bytes): i64 {
     return 0;
 }
 
-# Wait until the desktop or the program in the terminal has something to say, or cylander has something due.
-# ⚠ On agnos pty_pump waits, between its looks at the channel.
+# Wait until the desktop or the program in the terminal has something to say, and no longer than cyl_due says: what
+# cylander has to do by then, such as repeating a held key or offering a frame again, cyl_next does.
+# ⚠ On agnos there is no waiting here, and nothing that is due is late for it: pty_pump waits between its looks at the
+# channel, and the loop asks cyl_next each time round. That one gives back the buffer that a new size replaced, of
+# which agnos has 16 for all programs.
 fn puka_wait(win): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     var p[16];                                    # two struct pollfd { int fd; short events, revents; }

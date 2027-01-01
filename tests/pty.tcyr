@@ -144,6 +144,24 @@ fn main() {
         }
         pty_close();
     }
+
+    # ⛔ The bytes of this one are few. Each of the 2,000 sequences prints a screenful, 3 s for all of them.
+    test_group("pty: ...nor one that asks for much with little");
+    term_init(24, 80);
+    term_feed(0x58);
+    var ends[8];
+    if (sys_pipe(&ends) == 0) {
+        var seq = "\x1b[65535b";
+        var i = 0;
+        while (i < 2000) { sys_write(load32(&ends + 4), seq, 8); i = i + 1; }
+        pty_master = load32(&ends);
+        sys_fcntl(pty_master, 4, 0x800);         # F_SETFL, O_NONBLOCK, as pty_open has it
+        var took = pty_pump(2);
+        assert_gt(took, 0, "it is heard");
+        assert_lt(took, 16000, "and one pump returns long before the end of it");
+        pty_close();
+        sys_close(load32(&ends + 4));
+    }
     #endif
 
     #ifndef CYRIUS_TARGET_LINUX

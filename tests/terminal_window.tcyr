@@ -30,6 +30,10 @@ var TW_SELF = "/proc/self/exe";
 var TW_TIOCGWINSZ = 0x5413;    # read a terminal's `struct winsize`: u16 rows, u16 columns, two u16 of pixels
 var TW_REPORT_FD = 9;          # the shell's end of the pipe, through both starts
 var tw_reports = 0 - 1;        # the compositor's end, non-blocking
+var tw_listens = 0 - 1;        # the end of the terminal's own output where nobody reads, or -1 when there is none
+var tw_odd = 0;                # what the shell has from the terminal and should not have, as TwOdd
+
+enum TwOdd { TW_HELD = 1; TW_SOCKET_NAMED = 2; TW_FD = 4; TW_TERM = 8; }
 
 # How far the compositor has read: the size of the last ATTACH.
 var tw_w = 0;
@@ -56,38 +60,81 @@ fn tw_name_socket(): i64 {
     return 0;
 }
 
-# Start this program again as the terminal, its console output discarded. Returns the pid.
-fn tw_start(): i64 {
+# Start this program again as the terminal. Returns the pid.
+# ⛔ With SIGINT ignored, as a shell script starts a program in the background, and held back besides, and with a
+# connection to a desktop that is named for it alone: what runs in the terminal must not have any of that from it.
+# ⛔ What the terminal says goes into a pipe that nobody reads: one whose other end is closed, or with `full` 1 one that
+# is open and has no room.
+fn tw_start(full): i64 {
     var ends[8];
-    if (sys_pipe(&ends) != 0) { return 0 - 1; }
+    var out[8];
+    if (sys_pipe(&ends) != 0 || sys_pipe(&out) != 0) { return 0 - 1; }
     tw_reports = load32(&ends);
     sys_fcntl(tw_reports, 4, 0x800);                     # F_SETFL, O_NONBLOCK
     var report = load32(&ends + 4);
+    var said = load32(&out + 4);
+    tw_listens = load32(&out);
+    if (full == 1) {
+        var junk[4096];
+        sys_fcntl(said, 4, 0x800);
+        while (sys_write(said, &junk, 4096) > 0) {}
+        sys_fcntl(said, 4, 0);
+    } else {
+        sys_close(tw_listens);
+        tw_listens = 0 - 1;
+    }
     var pid = sys_fork();
-    if (pid != 0) { sys_close(report); return pid; }
+    if (pid != 0) { sys_close(report); sys_close(said); return pid; }
+    signal_default(SIGPIPE);
+    signal_ignore(SIGINT);
+    var hold: i64[1];
+    hold[0] = 1 << (SIGINT - 1);
+    sys_sigprocmask(0, &hold, 0);                        # SIG_BLOCK
+    sys_dup2(said, 1);
     sys_dup2(report, TW_REPORT_FD);
-    var nul = sys_open("/dev/null", 1, 0);
-    sys_dup2(nul, 1);
+    var fd = 3;
+    while (fd < 64) { if (fd != TW_REPORT_FD) { sys_close(fd); } fd = fd + 1; }
     var av[24];
     store64(&av, "terminal_window");
     store64(&av + 8, "terminal");
     store64(&av + 16, 0);
-    var ev[24];
-    store64(&ev, &tw_env_path);
-    store64(&ev + 8, "SHELL=/proc/self/exe");
-    store64(&ev + 16, 0);
+    var ev: i64[5];
+    ev[0] = &tw_env_path;
+    ev[1] = "WAYLAND_SOCKET=3";
+    ev[2] = "TERM=dumb";
+    ev[3] = "SHELL=/proc/self/exe";
+    ev[4] = 0;
     sys_execve(TW_SELF, &av, &ev);
     sys_exit(127);
     return 0;
 }
 
-# The terminal's shell: report the size of the terminal at the start and at each change, until it is gone.
+# What a program started now has that only the terminal should have.
+fn tw_odds(): i64 {
+    var odd = 0;
+    var held: i64[1];
+    sys_sigprocmask(0, 0, &held);
+    if (held[0] != 0) { odd = odd | TW_HELD; }
+    if (getenv("WAYLAND_SOCKET") != 0) { odd = odd | TW_SOCKET_NAMED; }
+    if (streq(getenv("TERM"), "xterm-256color") != 1) { odd = odd | TW_TERM; }
+    var fd = 3;
+    while (fd < 64) {
+        if (fd != TW_REPORT_FD && sys_fcntl(fd, 1, 0) >= 0) { odd = odd | TW_FD; }       # F_GETFD
+        fd = fd + 1;
+    }
+    return odd;
+}
+
+# The terminal's shell: report the size of the terminal at the start and at each change, until it is gone, or until a
+# SIGINT ends it. Where the pixels are, which the terminal leaves at 0, tw_odds goes with it.
 fn tw_shell(): i64 {
     var ws[8];
     var last = 0;
+    var odd = tw_odds();
     while (sys_ioctl(0, TW_TIOCGWINSZ, &ws) == 0) {
         if (load32(&ws) != last) {
             last = load32(&ws);
+            store32(&ws + 4, odd);
             sys_write(TW_REPORT_FD, &ws, 8);
         }
         sleep_ms(2);
@@ -101,7 +148,10 @@ fn tw_wait_cells(rows, cols, rounds): i64 {
     var n = 0;
     while (n < rounds) {
         if (sys_read(tw_reports, &ws, 8) != 8) { sleep_ms(5); n = n + 1; }
-        elif (load16(&ws) == rows && load16(&ws + 2) == cols) { return 1; }
+        else {
+            tw_odd = load32(&ws + 4);
+            if (load16(&ws) == rows && load16(&ws + 2) == cols) { return 1; }
+        }
     }
     return 0;
 }
@@ -187,7 +237,7 @@ fn tw_compositor(): i64 {
     if (sfd < 0) { skip("AF_UNIX listen refused (sandbox)"); assert(1, "skipped"); return assert_summary(); }
     if (pty_open() < 0) { skip("/dev/ptmx unavailable (sandbox)"); assert(1, "skipped"); return assert_summary(); }
     pty_close();
-    var pid = tw_start();
+    var pid = tw_start(0);
     if (pid < 0) { skip("a pipe or a fork was refused"); assert(1, "skipped"); return assert_summary(); }
 
     var c = tw_accept(sfd, pid);
@@ -205,6 +255,10 @@ fn tw_compositor(): i64 {
     setu_send(c, setu_surface_created(1));
     assert_eq(tw_wait_size(c, 640, 384, 1000), 1, "and shows its first frame");
     assert_eq(tw_wait_cells(24, 80, 4000), 1, "the program in it has 24 rows and 80 columns");
+    assert_eq(tw_odd & TW_HELD, 0, "⛔ no signal is held back from it");
+    assert_eq(tw_odd & TW_SOCKET_NAMED, 0, "⛔ it is not told of a connection that was made for the terminal");
+    assert_eq(tw_odd & TW_TERM, 0, "it is told what terminal puka is, and not what puka was started in");
+    assert_eq(tw_odd & TW_FD, 0, "⛔ and has nothing open that the terminal has");
 
     test_group("it follows a resize, in whole cells");
     setu_send(c, setu_configure(1, 805, 500, 0));
@@ -228,10 +282,63 @@ fn tw_compositor(): i64 {
     setu_send(c, setu_close(1));
     assert_eq(tw_reap(pid), 0, "it exits, cleanly");
     sys_close(c);
-    sys_close(sfd);
     sys_close(tw_reports);
+
+    tw_keys(sfd);
+    sys_close(sfd);
     sys_unlinkat(SETU_AT_FDCWD, &tw_path, 0);
     return assert_summary();
+}
+
+fn tw_key(fd, usage, state): i64 { return setu_send(fd, setu_input_key(1, usage, state)); }
+
+# Read until `n` frames have been shown, for at most `rounds` waits of 20 ms. Returns how many were.
+fn tw_wait_frames(fd, n, rounds): i64 {
+    var got = 0;
+    var i = 0;
+    while (i < rounds && got < n) {
+        var k = tw_take(fd, 20);
+        if (k == 0) { i = i + 1; }
+        if (k == SETU_COMMIT) { got = got + 1; }
+    }
+    return got;
+}
+
+# The same terminal once more, on a desktop that sends the keys with Ctrl. The first one above sends none and says
+# nothing of it, as aethersafha up to 0.19.9 does.
+fn tw_keys(sfd): i64 {
+    var pid = tw_start(1);
+    if (pid < 0) { return assert(0, "the terminal starts a second time"); }
+    var c = tw_accept(sfd, pid);
+    if (c < 0) { return assert(0, "the terminal connects a second time"); }
+    test_group("a desktop that has the keys with Ctrl");
+    assert_eq(tw_take(c, 20000), SETU_CREATE_SURFACE, "the terminal asks for a surface");
+    assert_eq(setu_msg_arg(tw_msg, 2) & SETU_SURF_CHORDS, SETU_SURF_CHORDS, "and for these keys");
+    setu_send(c, setu_caps_into(tw_msg, 1, SETU_CAP_CHORDS));
+    setu_send(c, setu_surface_created(1));
+    assert_eq(tw_wait_size(c, 640, 384, 1000), 1, "it shows its first frame");
+    assert_eq(tw_wait_cells(24, 80, 4000), 1, "and has its program");
+    while (tw_take(c, 200) != 0) { }
+
+    # Nothing arrives any more while X is held: the loop has to wake up by itself for the next one. Each is a frame,
+    # because Linux echoes it.
+    tw_key(c, 0x1B, SETU_KEY_DOWN);
+    assert_eq(tw_wait_frames(c, 6, 1000), 6, "⭐ a held key goes on being typed, though nothing else wakes the loop");
+    tw_key(c, 0x1B, 0);
+    while (tw_take(c, 200) != 0) { }
+
+    tw_key(c, 0xE0, SETU_KEY_DOWN | SETU_KEY_CTRL);
+    tw_key(c, 0x06, SETU_KEY_DOWN | SETU_KEY_CTRL);
+    tw_key(c, 0x06, SETU_KEY_CTRL);
+    tw_key(c, 0xE0, 0);
+    assert_eq(tw_reap(pid), 0, "⭐ Ctrl+C ends the program in the terminal, and the terminal with it");
+    var last = 0;
+    var k = tw_take(c, 200);
+    while (k > 0) { last = k; k = tw_take(c, 200); }
+    assert_eq(last, SETU_CLOSE, "the last that the desktop hears is that the window is done with");
+    sys_close(c);
+    sys_close(tw_listens);
+    return sys_close(tw_reports);
 }
 #endif
 

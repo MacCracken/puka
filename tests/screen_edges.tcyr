@@ -1,5 +1,6 @@
 # screen_edges.tcyr — the grid and renderer at their edges: resize, the alt screen, the scrollback
-# viewport, glyph lookup, and what a frame or a window drag costs in memory. The 0.7.3 audit's regressions.
+# viewport, glyph lookup, and what a frame or a window drag costs in memory. The regressions of the audits at 0.7.3
+# and before 0.8.0.
 include "src/parser.cyr"
 include "src/grid.cyr"
 include "src/unicode.cyr"
@@ -139,6 +140,47 @@ fn main() {
     grid_scroll_view(1);
     assert_eq(grid_vglyph(0, 29), 0x20, "columns hidden by a shrink are not history");
     grid_view_reset();
+
+    test_group("a grid that gets lower leaves nothing to paint below it");
+    term_init(24, 20);
+    fb_resize();
+    term_feed_str("\x1b[16;1H$ ");               # the lines above it go to history, and the others move up
+    fb_render();
+    grid_resize(10, 20);
+    fb_resize();
+    assert_eq(grid_row_dirty(9), 1, "its last row is to be painted");
+    assert_eq(grid_row_dirty(10), 0, "the one below is none of it any more");
+    fb_render();
+    assert_eq(grid_any_dirty(), 0, "⛔ and after a paint nothing is left");
+
+    test_group("a wide character at the margin that a new width moves");
+    term_init(4, 20);
+    term_feed_str("\x1b[1;9H\x1b[7m\xe4\xb8\xad\x1b[?1049h\x1b[2;9H\xe4\xb8\xad");
+    grid_resize(4, 9);
+    assert_eq(grid_glyph(1, 8), 0x20, "the half that is left is blank");
+    grid_resize(4, 20);
+    term_feed_str("\x1b[2;10HX\x1b[2;9HY");
+    assert_eq(grid_glyph(1, 9), 0x58, "⛔ and takes nothing from its neighbour once the screen is wide again");
+    term_feed_str("\x1b[?1049l");
+    assert_eq(grid_glyph(0, 8), 0x20, "the same on the screen that was not shown");
+    assert_eq(grid_attr(0, 8), ATTR_REVERSE, "...in the colours it had");
+    term_feed_str("\x1b[1;12H\xe4\xb8\xad");
+    grid_resize(4, 13);
+    assert_eq(grid_glyph(0, 11), 0x4E2D, "one that still fits stays");
+    term_init(4, 1);
+    term_feed_str("\xe4\xb8\xad");
+    assert_eq(grid_glyph(0, 0), 0x20, "one column has no place for a wide character");
+    assert_eq(grid_cursor_row(), 0, "...and is not left for it");
+
+    test_group("a cursor saved at the margin, and another width since");
+    term_init(4, 20);
+    term_feed_str("\x1b[1;20HA\x1b7");
+    term_feed_str("\x1b[3;1H\x1b8B");
+    assert_eq(grid_glyph(1, 0), 0x42, "the wrap that was pending is restored with it");
+    term_feed_str("\x1b[1;20HA\x1b7");
+    grid_resize(4, 30);
+    term_feed_str("\x1b8B");
+    assert_eq(grid_glyph(0, 19), 0x42, "⛔ but not in the middle of a wider line");
 
     test_group("memory");
     term_init(4, 20);

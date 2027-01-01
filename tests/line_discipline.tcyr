@@ -18,7 +18,6 @@ include "src/unicode.cyr"
 include "src/terminal.cyr"
 include "src/input.cyr"
 include "src/input/keymap.cyr"
-include "src/input/keymap.cyr"
 include "src/line_discipline.cyr"
 
 var kbuf[8];            # 8 u64 = 64 bytes — module scope, so the u64 rule applies
@@ -53,6 +52,329 @@ fn ready_is(want): i64 {
     }
     if (load8(ld_line() + n) != 0x0A) { return 0; }
     return 1;
+}
+
+# What a key does to the line and to the screen, as `puka_input_deliver` in src/main.cyr has it. tests/window.tcyr runs
+# that one. Returns the action, or -1 for a key that is not one byte.
+fn press(code, mods): i64 {
+    if (input_from_keycode(code, mods, &kbuf) != 1) { return 0 - 1; }
+    return typed(load8(&kbuf));
+}
+fn typed(b): i64 {
+    var act = ld_feed(b);
+    if (act == LD_ECHO) { term_feed(ld_echo()); }
+    if (act == LD_ERASE) { ld_unshow(ld_pending_len(), ld_erased()); }
+    return act;
+}
+fn typed_str(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) { typed(load8(s + i)); i = i + 1; }
+    return i;
+}
+fn ctrl_u(): i64 { return press(22, MOD_CTRL); }
+fn ctrl_w(): i64 { return press(17, MOD_CTRL); }
+
+# The line that is pending, ended by Enter, is `want`. Nothing is shown of it.
+fn sends(want, name): i64 {
+    ld_feed(0x0D);
+    return assert_eq(ready_is(want), 1, name);
+}
+
+# Row `r` reads `want`, without the blanks at its end.
+fn row_is(r, want, name): i64 {
+    var n = row_text_len(r);
+    assert_eq(n, strlen(want), name);
+    if (n != strlen(want)) { return 0; }
+    return assert_eq(memeq(&rowbuf, want, n), 1, name);
+}
+
+# A terminal with `prompt` in it, and an empty line behind that.
+fn at_prompt(rows, cols, prompt): i64 {
+    term_init(rows, cols);
+    term_feed_str(prompt);
+    return ld_init();
+}
+
+fn t_edit(): i64 {
+    test_group("line discipline: Ctrl+W takes a word, Ctrl+U the line");
+    at_prompt(24, 80, "> ");
+    typed_str("one two");
+    assert_eq(ctrl_w(), LD_ERASE, "Ctrl+W erases");
+    assert_eq(ld_erased(), 3, "...the three characters of the word");
+    row_is(0, "> one", "they are off the screen");
+    assert_eq(grid_cursor_col(), 6, "and the cursor is behind the blank that is left");
+    sends("one ", "⭐ the program gets what the screen shows");
+    at_prompt(24, 80, "> ");
+    typed_str("ls /usr/share/x   ");
+    ctrl_w();
+    row_is(0, "> ls", "the blanks at the end go with the word before them, and a path is one word");
+    sends("ls ", "...for the program as well");
+    at_prompt(24, 80, "> ");
+    typed_str("   ");
+    assert_eq(ctrl_w(), LD_ERASE, "a line of blanks");
+    assert_eq(ld_erased(), 3, "...is taken whole");
+    assert_eq(ctrl_w(), LD_NONE, "⛔ with an empty line Ctrl+W does nothing");
+    assert_eq(ctrl_u(), LD_NONE, "⛔ and neither does Ctrl+U");
+    assert_eq(press(14, 0), LD_NONE, "...nor Backspace");
+    row_is(0, ">", "so the prompt is still there");
+    assert_eq(grid_cursor_col(), 2, "with the cursor behind it");
+    typed_str("rm -rf everything");
+    assert_eq(ctrl_u(), LD_ERASE, "Ctrl+U erases");
+    assert_eq(ld_erased(), 17, "...all of it");
+    row_is(0, ">", "the screen shows an empty line");
+    typed_str("echo ok");
+    row_is(0, "> echo ok", "what is typed then stands behind the prompt");
+    sends("echo ok", "⭐ and runs alone");
+    assert_eq(ld_near, 0, "after Enter nothing of a line stands before the cursor");
+    typed_str("ab");
+    assert_eq(press(14, 0), LD_ERASE, "Backspace");
+    assert_eq(ld_erased(), 1, "...is one character");
+    sends("a", "...of the line");
+    typed_str("ab");
+    ld_init();
+    return assert_eq(ld_near + ld_pending_len(), 0, "and a new terminal starts without any");
+}
+
+fn t_refused(): i64 {
+    test_group("line discipline: the other Ctrl keys are refused on agnos, and counted");
+    at_prompt(24, 80, "> ");
+    typed_str("abc");
+    var d0 = ld_drops_get();
+    assert_eq(press(46, MOD_CTRL), LD_DROP, "⛔ Ctrl+C");
+    assert_eq(press(32, MOD_CTRL), LD_DROP, "⛔ Ctrl+D");
+    assert_eq(press(44, MOD_CTRL), LD_DROP, "⛔ Ctrl+Z");
+    assert_eq(press(38, MOD_CTRL), LD_DROP, "⛔ Ctrl+L");
+    assert_eq(press(46, MOD_CTRL | MOD_SHIFT), LD_DROP, "Ctrl+Shift+C, which is Ctrl+C to a terminal");
+    assert_eq(press(47, MOD_CTRL | MOD_SHIFT), LD_DROP, "Ctrl+Shift+V");
+    assert_eq(press(57, MOD_CTRL), LD_DROP, "Ctrl+Space, the byte 0");
+    assert_eq(press(26, MOD_CTRL), LD_DROP, "Ctrl+[, which is Esc");
+    assert_eq(ld_drops_get(), d0 + 8, "each is counted");
+    row_is(0, "> abc", "none of them shows");
+    return sends("abc", "and none is in the line");
+}
+
+fn t_wrapped(): i64 {
+    test_group("line discipline: erasing a line that wraps");
+    at_prompt(6, 10, "$ ");
+    typed_str("echo one two threefour");           # the prompt and 22 characters: two rows and a half
+    row_is(2, "four", "the line ends on the third row");
+    ctrl_w();
+    row_is(2, "", "⭐ a word goes from there");
+    row_is(1, " two", "...and from the row above, where it began");
+    ctrl_u();
+    row_is(0, "$", "the rest goes from both rows");
+    row_is(1, "", "...");
+    assert_eq(grid_cursor_row() * 10 + grid_cursor_col(), 2, "and the cursor is behind the prompt");
+    # The row is full, and the cursor waits on its last character.
+    typed_str("12345678");
+    assert_eq(grid_cursor_col(), 9, "a line that ends with the row");
+    ctrl_u();
+    row_is(0, "$", "...goes whole too");
+    # Longer than the screen: what is off it cannot be taken from it.
+    at_prompt(3, 10, "$ ");
+    typed_str("0123456789012345678901234567890123456789");
+    ctrl_u();
+    row_is(0, "", "a line that is longer than the screen leaves nothing on it");
+    row_is(2, "", "...");
+    assert_eq(grid_cursor_row() + grid_cursor_col(), 0, "...and the cursor at its start");
+    sends("", "and nothing in the line");
+    at_prompt(3, 10, "$ ");
+    typed_str("0123456789012345678901234567890123456789");
+    return assert_eq(ld_unshow(0, 40), 22, "only what was on the screen counts as taken off it");
+}
+
+# ⛔ Somebody who types while a program runs: its output and the next prompt come behind what was typed.
+fn t_ahead(): i64 {
+    test_group("line discipline: an erase never takes what the program printed");
+    at_prompt(24, 80, "> ");
+    typed_str("abc");
+    out_feed_str("\ndone\n> ");
+    ctrl_u();
+    row_is(2, ">", "⛔ Ctrl+U leaves the prompt alone that came after the line");
+    assert_eq(grid_cursor_col(), 2, "...and the cursor behind it");
+    typed_str("ls");
+    row_is(2, "> ls", "what is typed then");
+    sends("ls", "...is all that is sent");
+    typed_str("abc");
+    out_feed_str("\n> ");
+    typed_str("de fg");
+    ctrl_w();
+    ctrl_w();
+    row_is(3, ">", "what was typed after the prompt goes, and no more");
+    sends("", "the line itself is empty");
+    typed_str("abc");
+    out_feed_str("\n\xe4\xb8\xad");                # a prompt that ends in a wide character
+    ctrl_u();
+    press(14, 0);
+    assert_eq(grid_glyph(4, 0), 0x4E2D, "⛔ and a wide character is never split");
+    assert_eq(grid_cursor_col(), 2, "...or stepped into");
+    typed_str("x y");
+    ctrl_w();
+    ctrl_w();
+    assert_eq(grid_glyph(4, 0), 0x4E2D, "nor one that the line stands right behind");
+    return assert_eq(grid_cursor_col(), 2, "...the cursor goes back to it");
+}
+
+# ⛔ An empty cell holds a blank, as a typed one does. So for a line that ends in one the cells cannot say what is the
+# line's and what is not.
+fn t_blanks(): i64 {
+    test_group("line discipline: a blank on the screen is not always the one that was typed");
+    at_prompt(24, 80, "> ");
+    typed_str("ls ");
+    out_feed_str("\none\ntwo\n");
+    assert_eq(grid_cursor_row() * 80 + grid_cursor_col(), 3 * 80, "a program printed whole lines meanwhile");
+    press(14, 0);
+    assert_eq(grid_cursor_row() * 80 + grid_cursor_col(), 3 * 80, "⛔ Backspace does not go up to the last one");
+    ctrl_w();
+    ctrl_u();
+    assert_eq(grid_cursor_row() * 80 + grid_cursor_col(), 3 * 80, "...nor does Ctrl+W, nor Ctrl+U");
+    sends("", "the line is empty all the same");
+    at_prompt(24, 80, "> ");
+    typed_str("ls ");
+    out_feed_str("\n[ASSIST] > ");
+    press(14, 0);
+    row_is(1, "[ASSIST] >", "a blank was typed, and then a prompt came that ends in one");
+    assert_eq(grid_cursor_col(), 11, "⛔ Backspace leaves that one where it is");
+    press(14, 0);
+    assert_eq(grid_cursor_col(), 11, "...and the next one the rest of the prompt");
+    row_is(0, "> ls", "what was typed before it stays on its row");
+    typed_str("x ");
+    ctrl_u();
+    assert_eq(grid_cursor_col(), 11, "what is typed behind the prompt goes, up to it");
+    return sends("", "and nothing is left of the line");
+}
+
+# ⭐ The same as a rule. What a program prints divides what is typed into pieces, and an erase never reaches over such
+# a place: the screen is the one on which only what is left of each piece was ever typed. Every row is wide enough here.
+fn t_print(which): i64 {
+    if (which == 0) { return "\n"; }
+    if (which == 1) { return "\nok\n"; }
+    if (which == 2) { return "\n> "; }
+    if (which == 3) { return "x "; }
+    if (which == 4) { return "  "; }
+    if (which == 5) { return "\n[A] > "; }
+    return "\n\xe4\xb8\xad";
+}
+fn t_between(): i64 {
+    test_group("line discipline: an erase never reaches over what a program printed");
+    var seed = 20261232;
+    var wrong = 0;
+    var erased = 0;
+    var all[512];                                  # what is left of the pieces, one after another
+    var ends: i64[6];                              # where each of them ends in it
+    var prints: i64[6];
+    var seen: i64[2880];
+    var round = 0;
+    while (round < 400) {
+        at_prompt(24, 120, "> ");
+        var n = 0;
+        var k = 0;
+        while (k < 6) {
+            var from = n;
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+            var keys = (seed >> 12) % 12;
+            while (keys > 0) {
+                seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+                var what = (seed >> 12) % 10;
+                var act = LD_NONE;
+                if (what == 0) { act = ctrl_u(); }
+                elif (what == 1) { act = ctrl_w(); }
+                elif (what <= 3) { act = press(14, 0); }
+                else {
+                    var c = 0x20;
+                    if (what > 6) { c = 0x61 + (seed >> 20) % 26; }
+                    typed(c);
+                    store8(&all + n, c);
+                    n = n + 1;
+                }
+                if (act == LD_ERASE) {
+                    n = n - ld_erased();
+                    if (n < from) { n = from; erased = erased + 1; }
+                }
+                keys = keys - 1;
+            }
+            ends[k] = n;
+            prints[k] = t_print((seed >> 8) % 7);
+            out_feed_str(prints[k]);
+            k = k + 1;
+        }
+        var at = grid_cursor_row() * 120 + grid_cursor_col();
+        var i = 0;
+        while (i < 2880) { seen[i] = grid_glyph(i / 120, i % 120); i = i + 1; }
+        at_prompt(24, 120, "> ");
+        i = 0;
+        k = 0;
+        while (k < 6) {
+            while (i < ends[k]) { term_feed(load8(&all + i)); i = i + 1; }
+            out_feed_str(prints[k]);
+            k = k + 1;
+        }
+        if (at != grid_cursor_row() * 120 + grid_cursor_col()) { wrong = wrong + 1; }
+        i = 0;
+        while (i < 2880) {
+            if (seen[i] != grid_glyph(i / 120, i % 120)) { wrong = wrong + 1; }
+            i = i + 1;
+        }
+        round = round + 1;
+    }
+    assert(erased > 100, "erases went back to such a place");
+    return assert_eq(wrong, 0, "⭐ no cell differs in 400 screens, and the cursor is where it belongs");
+}
+
+# ⭐ The rule behind all of it: however a line was edited, the screen is the one on which only what is left of it was
+# ever typed. Random prompts with wide characters in them, widths and keys; `Z` at the end shows where the cursor is.
+fn t_any(): i64 {
+    test_group("line discipline: the screen shows the line that the program gets");
+    var seed = 20261231;
+    var wrong = 0;
+    var erased = 0;
+    var line[512];
+    var prompt[64];
+    var seen: i64[960];
+    var round = 0;
+    while (round < 400) {
+        seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+        var cols = 7 + (seed >> 8) % 34;
+        var p = 0;
+        var k = (seed >> 16) % 12;
+        while (k > 0) {
+            if (((seed >> k) & 1) == 1) { memcpy(&prompt + p, "\xe4\xb8\xad", 3); p = p + 3; }
+            else { store8(&prompt + p, 0x23); p = p + 1; }
+            k = k - 1;
+        }
+        store8(&prompt + p, 0);
+        at_prompt(24, cols, &prompt);
+        var n = 0;
+        k = 0;
+        while (k < 40) {
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+            var what = (seed >> 12) % 16;
+            if (what == 0) { if (ctrl_u() == LD_ERASE) { erased = erased + 1; } }
+            elif (what <= 2) { ctrl_w(); }
+            elif (what == 3) { press(14, 0); }
+            elif (what <= 6) { typed(0x20); }
+            else { typed(0x61 + (seed >> 20) % 26); }
+            k = k + 1;
+        }
+        typed(0x5A);
+        ld_feed(0x0D);
+        n = ld_line_len() - 1;
+        memcpy(&line, ld_line(), n);
+        var i = 0;
+        while (i < 24 * cols) { seen[i] = grid_glyph(i / cols, i % cols); i = i + 1; }
+        term_init(24, cols);
+        term_feed_str(&prompt);
+        i = 0;
+        while (i < n) { term_feed(load8(&line + i)); i = i + 1; }
+        i = 0;
+        while (i < 24 * cols) {
+            if (seen[i] != grid_glyph(i / cols, i % cols)) { wrong = wrong + 1; }
+            i = i + 1;
+        }
+        round = round + 1;
+    }
+    assert(erased > 100, "lines were erased");
+    return assert_eq(wrong, 0, "⭐ no cell differs in 400 lines of 40 keys");
 }
 
 fn main() {
@@ -184,6 +506,13 @@ fn main() {
     assert_eq(row_text_len(0), 53, "row 0 holds the whole 53-column line");
     assert_eq(row_text_len(1), 51, "row 1 holds the whole 51-column line — nothing spilled");
 
+    t_edit();
+    t_refused();
+    t_wrapped();
+    t_ahead();
+    t_blanks();
+    t_between();
+    t_any();
     return assert_summary();
 }
 

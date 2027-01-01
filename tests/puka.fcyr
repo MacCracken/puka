@@ -52,6 +52,146 @@ fn fz_case(s) {
     return 0;
 }
 
+# ---- structured streams, with every cell looked at after each piece ----
+# Noise seldom makes a whole sequence, and a cursor inside the grid says nothing of the cells. Here each piece is one
+# thing a program can send, or the start of one: a sequence with the numbers that matter at the edges, text in one, two
+# and no cells, broken UTF-8, a long string. A new size and a look at the scrollback come in between.
+
+var FZ_PIECES = 200000;
+var fz_pieces = 0;
+var fz_bytes = 0;
+var fz_bad = 0;                # the first thing found wrong, as text
+var fz_bad_at = 0;             # and the piece after which it was
+
+fn fz_of(n): i64 { return fz_rand() % n; }
+fn fz_byte(b): i64 { fz_bytes = fz_bytes + 1; return term_feed(b); }
+fn fz_say(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) { fz_byte(load8(s + i)); i = i + 1; }
+    return i;
+}
+fn fz_wrong(s): i64 {
+    if (fz_bad == 0) { fz_bad = s; fz_bad_at = fz_pieces; }
+    return 0;
+}
+
+# A parameter: nothing, something small, an edge of the grid, or far past every limit.
+fn fz_number(): i64 {
+    var k = fz_of(8);
+    if (k == 0) { return 0; }
+    var v = fz_of(4);
+    if (k == 1) { v = grid_get_rows() - 1 + fz_of(3); }
+    if (k == 2) { v = grid_get_cols() - 1 + fz_of(3); }
+    if (k == 3) { v = 65534 + fz_of(3); }
+    if (k == 4) { return fz_say("99999999999999999999999999"); }
+    if (v < 0) { v = 0; }
+    var d[24];
+    return fuzz_main(&d, fmt_int_buf(v, &d));
+}
+
+fn fz_csi(): i64 {
+    fz_say("\x1b[");
+    if (fz_of(6) == 0) { fz_byte(0x3C + fz_of(4)); }            # a private marker
+    var n = fz_of(5);
+    if (fz_of(12) == 0) { n = 14 + fz_of(40); }                  # more than the parser keeps
+    while (n > 0) {
+        fz_number();
+        n = n - 1;
+        if (n > 0) { if (fz_of(5) == 0) { fz_byte(0x3A); } else { fz_byte(0x3B); } }
+    }
+    if (fz_of(16) == 0) { fz_byte(0x20 + fz_of(16)); }          # an intermediate
+    if (fz_of(16) == 0) { return fz_byte(fz_of(32)); }          # a control in the middle, and no end
+    return fz_byte(0x40 + fz_of(63));
+}
+
+fn fz_mode(): i64 {
+    fz_say("\x1b[?");
+    var k = fz_of(8);
+    if (k == 0) { fz_say("47"); }
+    if (k == 1) { fz_say("1047"); }
+    if (k == 2) { fz_say("1049"); }
+    if (k == 3) { fz_say("6"); }
+    if (k == 4) { fz_say("7"); }
+    if (k == 5) { fz_say("25"); }
+    if (k == 6) { fz_say("7;6;1049"); }
+    if (k == 7) { fz_say("1;2004"); }
+    if (fz_of(2) == 0) { return fz_byte(0x68); }
+    return fz_byte(0x6C);
+}
+
+fn fz_text(): i64 {
+    var n = 1 + fz_of(6);
+    while (n > 0) {
+        var k = fz_of(8);
+        if (k < 3) { fz_byte(0x20 + fz_of(95)); }
+        if (k == 3 || k == 4) { fz_say("\xe4\xb8\xad"); }     # two cells
+        if (k == 5) { fz_say("\xf0\x9f\x98\x80"); }            # two cells, four bytes
+        if (k == 6) { fz_say("e\xcc\x81"); }                   # a combining mark
+        if (k == 7) { fz_byte(0x80 + fz_of(128)); }            # broken
+        n = n - 1;
+    }
+    return 0;
+}
+
+fn fz_piece(): i64 {
+    fz_pieces = fz_pieces + 1;
+    var k = fz_of(32);
+    if (k < 12) { return fz_csi(); }
+    if (k < 21) { return fz_text(); }
+    if (k < 23) { return fz_mode(); }
+    if (k < 26) { return fz_byte(fz_of(32)); }
+    if (k == 26) { fz_byte(0x1B); return fz_byte(0x20 + fz_of(96)); }
+    if (k == 27) { return fz_byte(fz_of(256)); }
+    if (k == 28) {                                               # a string, seldom with its end
+        fz_byte(0x1B);
+        fz_byte(load8("]PX^_" + fz_of(5)));
+        var n = fz_of(40);
+        while (n > 0) { fz_byte(0x20 + fz_of(224)); n = n - 1; }
+        return fz_byte(load8("\x07\x18\x1a\x1b" + fz_of(4)));
+    }
+    if (k == 29) { return grid_scroll_view(fz_of(9) - 4); }
+    if (k == 30 && fz_of(40) == 0) { return term_resize(1 + fz_of(160), 1 + fz_of(500)); }
+    return term_resize(1 + fz_of(8), 1 + fz_of(14));
+}
+
+# The first thing wrong with the engine, if there is any.
+fn fz_look(): i64 {
+    var rows = grid_get_rows();
+    var cols = grid_get_cols();
+    if (rows < 1 || rows > GRID_MAX_ROWS || cols < 1 || cols > GRID_MAX_COLS) { return fz_wrong("the size"); }
+    if (grid_cursor_row() < 0 || grid_cursor_row() >= rows) { fz_wrong("the cursor's row"); }
+    if (grid_cursor_col() < 0 || grid_cursor_col() >= cols) { fz_wrong("the cursor's column"); }
+    if (term_pending_wrap == 1 && grid_cursor_col() != cols - 1) { fz_wrong("a wrap pending before the margin"); }
+    if (grid_scroll_top_get() < 0 || grid_scroll_bot_get() >= rows) { fz_wrong("a margin outside the grid"); }
+    if (grid_scroll_top_get() > grid_scroll_bot_get()) { fz_wrong("the margins' order"); }
+    if (grid_sb_count_get() < 0 || grid_sb_count_get() > SCROLLBACK_LINES) { fz_wrong("the scrollback's count"); }
+    if (grid_view_off_get() < 0 || grid_view_off_get() > grid_sb_count_get()) { fz_wrong("the view"); }
+    if (vt_param_count() > VT_PARAM_MAX || vt_string_len() > VT_STR_CAP) { fz_wrong("the parser's counts"); }
+    var r = rows;
+    while (r < GRID_MAX_ROWS) {
+        if (grid_row_dirty(r) != 0) { fz_wrong("a row to paint below the grid"); }
+        r = r + 1;
+    }
+    r = 0;
+    while (r < rows) {
+        var wide = 0;                                            # the cell before is the first half of a wide one
+        var c = 0;
+        while (c < cols) {
+            var g = grid_glyph(r, c);
+            if (g > UC_MAX) { fz_wrong("a glyph that is no character"); }
+            if (g == 0 && wide == 0) { fz_wrong("the second half of a wide character without the first"); }
+            if (g != 0 && wide == 1) { fz_wrong("the first half of a wide character without the second"); }
+            if (g != 0 && char_width(g) == 0) { fz_wrong("a character of no width in a cell"); }
+            wide = 0;
+            if (char_width(g) == 2) { wide = 1; }
+            c = c + 1;
+        }
+        if (wide == 1) { fz_wrong("half a wide character at the margin"); }
+        r = r + 1;
+    }
+    return 0;
+}
+
 fn main() {
     alloc_init();
     fz_state = 0x2545F4914F6CDD1D;      # fixed seed
@@ -111,6 +251,16 @@ fn main() {
         assert_lte(grid_scroll_top_get(), grid_scroll_bot_get(), "escape noise: region ordered");
         round2 = round2 + 1;
     }
+
+    # ---- 4. one thing after another, and every cell looked at after each ----
+    term_init(24, 80);
+    while (fz_pieces < FZ_PIECES && fz_bad == 0) {
+        if (fz_of(4000) == 0) { term_init(1 + fz_of(30), 1 + fz_of(90)); }
+        fz_piece();
+        fz_look();
+    }
+    if (fz_bad != 0) { print("  piece ", 8); fmt_int(fz_bad_at); print(": ", 2); println(fz_bad); }
+    assert_eq(fz_bad, 0, "structured stream: the grid is whole after every piece");
 
     println("fuzz: ok");
     return assert_summary();

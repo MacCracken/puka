@@ -66,7 +66,8 @@ is a toolchain floor. It matters only if the pin is ever lowered.
   as a canvas widget, drawn by `dh_draw_widget`.
 
 puka's `[deps.setu]` tag is the one that resolves: it overrides the tags that cylander and dhancha declare. It cannot go
-below 0.10.0, whose clipboard cylander calls. kashi works the same way. From dhancha
+below the one that cylander names, so the two move together: a cylander with `CYL_CHORDS`, which `src/window.cyr` asks for, needs
+the setu with `SETU_CAPS`. kashi works the same way. From dhancha
 0.10.5 kashi cannot go below 1.1.0, because dhancha's text path calls its Unicode lookup, and from
 0.13.0 setu cannot go below 0.8.12.
 

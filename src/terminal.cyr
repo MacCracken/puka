@@ -195,7 +195,10 @@ fn term_print(cp): i64 {
 
     # wrap if a wide glyph would straddle the right margin
     if (col + w > grid_get_cols()) {
-        if (term_autowrap == 1) {
+        if (w > grid_get_cols()) {
+            cp = 0x20;                     # one column has no place for it, and half of it is no character
+            w = 1;
+        } elif (term_autowrap == 1) {
             term_newline();
             row = grid_cursor_row();
             col = 0;
@@ -224,16 +227,35 @@ fn term_print(cp): i64 {
     return 0;
 }
 
-# Erase the character before the cursor, for local echo of a line edit. Three cases BS, SP, BS gets
-# wrong: at a pending wrap the character is under the cursor, not before it, and at column 0 of a
+# The cell before the cursor, as row * GRID_MAX_COLS + column, or -1 when there is none. Two cases BS
+# gets wrong: at a pending wrap the character is under the cursor, not before it, and at column 0 of a
 # wrapped line it is at the end of the row above.
-fn term_erase_prev(): i64 {
+fn term__prev_cell(): i64 {
     var row = grid_cursor_row();
     var col = grid_cursor_col();
-    if (term_pending_wrap == 1) { term_pending_wrap = 0; }
-    elif (col > 0) { col = col - 1; }
-    elif (row > 0) { row = row - 1; col = grid_get_cols() - 1; }
-    else { return 0; }
+    if (term_pending_wrap == 0) {
+        col = col - 1;
+        if (col < 0) { row = row - 1; col = grid_get_cols() - 1; }
+        if (row < 0) { return 0 - 1; }
+    }
+    return row * GRID_MAX_COLS + col;
+}
+
+# What is in that cell, 0 for the second half of a wide character, or -1. For local echo of a line edit,
+# which takes back only what it finds there.
+fn term_prev_glyph(): i64 {
+    var at = term__prev_cell();
+    if (at < 0) { return 0 - 1; }
+    return grid_glyph(at / GRID_MAX_COLS, at % GRID_MAX_COLS);
+}
+
+# Erase the character before the cursor, for the same.
+fn term_erase_prev(): i64 {
+    var at = term__prev_cell();
+    if (at < 0) { return 0; }
+    var row = at / GRID_MAX_COLS;
+    var col = at % GRID_MAX_COLS;
+    term_pending_wrap = 0;
     term__dissolve_wide(row, col);
     grid_blank(row, col);
     grid_cursor_set(row, col);
@@ -428,7 +450,7 @@ fn term_csi(final): i64 {
     if (final == 0x62) { return term__repeat(p1); }                                              # REP
     if (final == 0x73) { return term__save_cursor(); }                                           # SCOSC
     if (final == 0x75) { return term__restore_cursor(); }                                        # SCORC
-    # DA ('c') / DSR ('n') need a reply path to the host: 0.7.7 on the roadmap.
+    # DA ('c') / DSR ('n') need a reply path to the host: 0.8.1 on the roadmap.
     return 0;
 }
 
@@ -531,6 +553,7 @@ fn term__restore_cursor(): i64 {
     term__sync_pen();
     grid_cursor_set(load64(s + SC_ROW), load64(s + SC_COL));
     term_pending_wrap = load64(s + SC_WRAP);
+    if (load64(s + SC_COL) != grid_get_cols() - 1) { term_pending_wrap = 0; }   # another width since: not the margin
     return 0;
 }
 
@@ -636,7 +659,7 @@ fn term__dec_mode_one(m, set): i64 {
         grid_alt_screen(set);
         if (set == 1) { grid_clear_all(); grid_cursor_set(0, 0); term_pending_wrap = 0; }
     }
-    # Mouse reporting (1000..1006): 0.8.1 on the roadmap.
+    # Mouse reporting (1000..1006): 0.8.4 on the roadmap.
     return 0;
 }
 
@@ -664,7 +687,7 @@ fn term__alt_screen(set): i64 {
 
 # ---- ESC dispatch ------------------------------------------------------
 fn term_esc(final): i64 {
-    if (vt_inter_count() > 0) { return 0; }   # charset designators (ESC ( B): 0.7.8 on the roadmap
+    if (vt_inter_count() > 0) { return 0; }   # charset designators (ESC ( B): 0.8.2 on the roadmap
     if (final == 0x44) { term_index(); return 0; }            # IND (ESC D)
     if (final == 0x4d) { term_reverse_index(); return 0; }    # RI  (ESC M)
     if (final == 0x45) { term_newline(); return 0; }          # NEL (ESC E)

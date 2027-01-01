@@ -2,6 +2,82 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] - 2026-12-31 — the keys with Ctrl
+
+The keys with Ctrl, on aethersafha as on Wayland. They need aethersafha 0.20.0; on an older one puka opens and works as before.
+
+### Added
+
+- **Keys with Ctrl reach the terminal on aethersafha.** Until now none did, not even Ctrl+C. On Linux the program in the terminal gets
+  the bytes it gets on Wayland, from the same table. aethersafha keeps Ctrl+Tab, Ctrl+Q and Ctrl+F2 to Ctrl+F10 for itself. ⚠ So a
+  terminal that was stopped with Ctrl+S cannot be told to go on with Ctrl+Q there; Ctrl+C does it.
+- **Ctrl+U and Ctrl+W on AGNOS**, where puka itself edits the line that is typed. Ctrl+U takes all of it, Ctrl+W the last word with the
+  blanks behind it. A word ends at a blank, so a path goes whole.
+
+### Not there yet
+
+- ⚠ **Ctrl+C, Ctrl+D, Ctrl+Z and Ctrl+L do nothing on AGNOS.** They arrive in puka, and it refuses them as before, with a line in the log.
+  Ctrl+C and Ctrl+Z need a signal from a key for the program that runs in the terminal, and Ctrl+D an end of file on a channel that
+  stays open; the kernel has neither. Ctrl+L needs a shell that draws its prompt again, and agnsh gets whole lines only. On Linux
+  all four work.
+- Ctrl+Shift+C and Ctrl+Shift+V are Ctrl+C and Ctrl+V, on both desktops. ⚠ Ctrl+Shift+C does not copy, it ends what runs. Copy and paste
+  are planned for 0.8.7.
+
+### Fixed
+
+- ⛔ **A window made lower could hang for good** (0.7.5 and 0.7.6). With the cursor in the middle of the screen, as after a few lines of
+  output, puka then took a whole core, drew nothing and heard no key, and what ran in it was lost.
+- **A program that prints without end no longer holds the window.** Nothing was painted and no key was heard, Ctrl+C included, until 64 KB
+  were through: 6 seconds for the costliest sequence in an 80x24 window, and a minute and a half in one of 240x67. It is 100 ms now, or what
+  256 bytes take. A program that prints a short line every half a millisecond is seen ten times a second, and was every 1.5 seconds.
+- **A launcher that has ended no longer takes puka along.** On Linux puka writes a line to whoever started it for every key. Where that was a pipe
+  that nobody held any more, the next key ended puka and the shell in it, and where nobody read from it, puka stopped once it was full.
+  A line that is not taken at once is dropped now.
+- **Erasing on AGNOS no longer eats the prompt.** Backspace took a cell from the screen for each character that the line lost. Somebody who
+  typed while a program ran had its output and the next prompt there, and Backspace ate into that. Only what was typed since the
+  program last printed is taken now. What was typed before that stays on the screen where it stands, also once it is erased from the line.
+- **A new window size while a line is being typed on AGNOS.** A line that wrapped at the old width was left as it was, and erasing it took
+  the wrong cells. It is taken off the screen and written again at the new width, behind its prompt.
+- **Ctrl+C on Linux when puka was started in the background by a script.** Such a script has it start with SIGINT ignored, and the shell in
+  the terminal and every program in it had that from puka. They start with the system's signal settings now, and with none held back.
+- `$WAYLAND_SOCKET` is not handed on to the shell. It names a connection made for puka alone, and a Wayland program that found it opened none of
+  its own.
+- A narrower window that cuts a wide character in two leaves a blank. The half that stayed took the cell beside it once the window was wide
+  again. A window of one column shows a blank for one.
+- A cursor saved at the right margin and restored after a new width no longer wraps in the middle of the line.
+
+### Changed
+
+- **cylander 0.2.1 → 0.4.1 and setu 0.10.0 → 0.13.0.** With them come, on AGNOS, a window that keeps its content while it is
+  resized, and the word to the desktop that the terminal is done: a shell that ended is not taken for a crash.
+- The window is made when puka opens it and not with the first frame. A desktop that gives none is known before the shell starts.
+- **The plan has other numbers.** This is 0.8.0. What was planned as 0.7.7, 0.7.8 and 0.8.0 to 0.8.5 is now 0.8.1 to 0.8.8, in the
+  same order ([roadmap](docs/development/roadmap.md)). Window titles, the last of them, wait for no other repo any more.
+- The engine bundle, `dist/puka.cyr`, has one more function, `term_prev_glyph`: what is in the cell that `term_erase_prev` would take.
+  ⚠ A program that embeds the engine had the marks below the grid too: after a lower size `grid_any_dirty` was 1 for good.
+- Linux under `CYRIUS_DCE=1` 294,576 → **302,840 B**.
+
+### Audit
+
+The P(-1) pass before this minor, of what changed since 0.7.3 and of what a program in the terminal can send:
+[`docs/audit/2026-12-31-audit.md`](docs/audit/2026-12-31-audit.md). One High, two Medium and seven Low findings. One Low one
+is deferred, and another is repaired in cylander 0.4.1. None of the five benchmarks is more than 5 % slower than 0.7.6.
+
+### Tests
+
+968 assertions in 19 files, from 777. `tests/window.tcyr` has the keys with Ctrl as aethersafha sends them, and the line that puka edits on AGNOS
+typed, erased and resized over a real connection, also while a program prints. `tests/line_discipline.tcyr` edits 400 random lines, with wide
+characters in the prompt, and 400 more with a program that prints in between, and compares the whole screen with one on which only the result
+was typed. In `tests/terminal_window.tcyr` Ctrl+C ends a program in a real terminal, and that program looks at what it has from puka. The fuzz
+target sends 200,000 sequences, texts and new sizes, and looks at every cell after each. 53 faults put into the code on purpose were each
+found by a test.
+
+Run on Hyprland without a screen: the bytes of 17 keys with Ctrl, and Ctrl+C, Ctrl+W and Ctrl+D in bash; a window made lower, and a launcher
+that ended, each also with 0.7.6, which fails at both. On agnos 1.59.2 with aethersafha
+0.19.9 in QEMU: agnos's own `puka-terminal` check, and a wrapped line that was typed, maximized with the window and erased with Backspace.
+With what became aethersafha 0.20.0, there: Ctrl+U, Ctrl+W, Backspace and a new window size while a program prints a line each second.
+Every line keeps a row of its own, and the prompt is whole. Nothing ran on hardware.
+
 ## [0.7.6] - 2026-12-30 — the program for AGNOS
 
 ### Added

@@ -33,34 +33,37 @@ releases after it.
 
 | need | owner | status | gates |
 |---|---|---|---|
-| Window title and app_id on aethersafha | setu + aethersafha | no message exists; aethersafha roadmap D9. On Wayland cylander has it | 0.8.5 |
-| Ctrl chords on aethersafha | aethersafha | it keeps every one but C, X, V and A for a window with the clipboard, so Ctrl+D and Ctrl+Z do not arrive | a terminal there |
+| A signal from a key, for the program that runs in a terminal on agnos | agnos | nothing exists. `kill #16` reaches one process or its whole tree, and with that the shell. puka refuses Ctrl+C and Ctrl+Z until then | Ctrl+C, Ctrl+Z |
+| An end of file on a channel that stays open | agnos | nothing exists short of closing the channel. puka refuses Ctrl+D until then | Ctrl+D |
+| A shell on agnos that draws its prompt again | agnoshi | agnsh gets whole lines and hears of no key, so after a cleared screen there would be no prompt. puka refuses Ctrl+L until then | Ctrl+L |
 | A partial frame then EOF reads as idle forever (audit A-18) | setu | found 2026-11-06, unfixed at 0.9.2 | next setu pin |
 | `cyrius distlib` hides a bundle's leaves behind a named dep's requires block | cyrius | not filed, still so at 6.7.24; worked around with `--no-default-features` | nothing |
 
-## 0.7.x — Hardening, and answering the host
+## 0.7.x — Hardening, and one window
 
 | version | ships |
 |---|---|
 | **0.7.3** | **P(-1) sweep:** full code audit, security repairs, refactor and optimization. Headless tests and fuzzing for the Wayland wire parser, the last untested boundary. |
-| **0.7.4** | **cyrius 6.7.24 and the latest dependencies.** The agnos terminal size (was 0.8.6), and the characters past CP437 that kashi can draw now. |
+| **0.7.4** | **cyrius 6.7.24 and the latest dependencies.** The agnos terminal size, and the characters past CP437 that kashi can draw now. |
 | **0.7.5** | **One window through cylander**, on both desktops, and the console edges retired. |
 | **0.7.6** | **The release has the program for AGNOS** beside the one for Linux. |
-| **0.7.7** | **A reply path, then DA and DSR:** the engine has no way to answer the host yet. `CSI c`, `CSI > c`, `CSI 5 n` and `CSI 6 n`, so programs that probe the terminal stop waiting on a timeout. |
-| **0.7.8** | **Charsets and origin mode:** `ESC (` / `ESC )`, SI/SO, DEC Special Graphics, and the DECOM edge cases. |
 
-The P(-1) sweep that CLAUDE.md requires before each minor runs at the end of each line.
+The P(-1) sweep that CLAUDE.md requires before each minor runs at the end of each line. The one before 0.8.0 is
+[`../audit/2026-12-31-audit.md`](../audit/2026-12-31-audit.md).
 
-## 0.8.x — Conformance and the pointer
+## 0.8.x — The keys, conformance and the pointer
 
 | version | ships |
 |---|---|
-| **0.8.0** | **The conformance corpus in CI:** vttest-derived fixtures with expected grid state, compared against a real terminal as `tests/vt_semantics.tcyr` was. Every later feature adds its cases here. |
-| **0.8.1** | **Mouse reporting:** map setu's pointer motion and buttons (already on the wire), modes 1000/1002/1003 and SGR 1006, and the wheel to applications on the alt screen. |
-| **0.8.2** | **Graphemes and paste:** grapheme clustering (combining marks, ZWJ), the bracketed-paste edge cases, and a write queue to the PTY so a large paste cannot be refused part-way. |
-| **0.8.3** | **Keyboard:** CapsLock and non-US keymaps. |
-| **0.8.4** | **Selection and clipboard.** cylander has the clipboard of both desktops. |
-| **0.8.5** ⛔ | **Window titles** (OSC 0 / 2), once setu carries them. |
+| **0.8.0** | **The keys with Ctrl on aethersafha**, and Ctrl+U and Ctrl+W in the line that puka edits itself on agnos. |
+| **0.8.1** | **A reply path, then DA and DSR:** the engine has no way to answer the host yet. `CSI c`, `CSI > c`, `CSI 5 n` and `CSI 6 n`, so programs that probe the terminal stop waiting on a timeout. |
+| **0.8.2** | **Charsets and origin mode:** `ESC (` / `ESC )`, SI/SO, DEC Special Graphics, and the DECOM edge cases. |
+| **0.8.3** | **The conformance corpus in CI:** vttest-derived fixtures with expected grid state, compared against a real terminal as `tests/vt_semantics.tcyr` was. Every later feature adds its cases here. |
+| **0.8.4** | **Mouse reporting:** map setu's pointer motion and buttons (already on the wire), modes 1000/1002/1003 and SGR 1006, and the wheel to applications on the alt screen. |
+| **0.8.5** | **Graphemes and paste:** grapheme clustering (combining marks, ZWJ), the bracketed-paste edge cases, and a write queue to the PTY so a large paste cannot be refused part-way. |
+| **0.8.6** | **Keyboard:** CapsLock and non-US keymaps. |
+| **0.8.7** | **Selection and clipboard.** cylander has the clipboard of both desktops. Ctrl+Shift+C and Ctrl+Shift+V copy and paste from then on; until then they are Ctrl+C and Ctrl+V. |
+| **0.8.8** | **Window titles** (OSC 0 / 2). No other repo blocks them any more: cylander's `cyl_set_title` works on aethersafha too. What is left is here. The parser has the text already, and `term_feed` passes it over. aethersafha shows it behind its own name for the program. |
 
 ## 0.9.x — GPU cells and the freeze
 
